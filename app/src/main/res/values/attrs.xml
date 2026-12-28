@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="dsBgColor" format="color" />
+    <attr name="dsCardBgColor" format="color" />
+    <attr name="dsCardBorderColor" format="color" />
+    <attr name="dsTextMainColor" format="color" />
+    <attr name="dsTextMutedColor" format="color" />
+    <attr name="dsPrimaryColor" format="color" />
+    <attr name="dsAccentColor" format="color" />
+    <attr name="dsDangerColor" format="color" />
+</resources>

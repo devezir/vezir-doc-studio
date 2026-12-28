@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/light_bg</item>
+        <item name="android:statusBarColor">@color/light_bg</item>
+        <item name="android:navigationBarColor">@color/light_bg</item>
+        <item name="dsBgColor">@color/light_bg</item>
+        <item name="dsCardBgColor">@color/light_card_bg</item>
+        <item name="dsCardBorderColor">@color/light_card_border</item>
+        <item name="dsTextMainColor">@color/light_text_main</item>
+        <item name="dsTextMutedColor">@color/light_text_muted</item>
+        <item name="dsPrimaryColor">@color/light_primary</item>
+        <item name="dsAccentColor">@color/light_accent</item>
+        <item name="dsDangerColor">@color/light_danger</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/dark_bg</item>
+        <item name="android:statusBarColor">@color/dark_bg</item>
+        <item name="android:navigationBarColor">@color/dark_bg</item>
+        <item name="dsBgColor">@color/dark_bg</item>
+        <item name="dsCardBgColor">@color/dark_card_bg</item>
+        <item name="dsCardBorderColor">@color/dark_card_border</item>
+        <item name="dsTextMainColor">@color/dark_text_main</item>
+        <item name="dsTextMutedColor">@color/dark_text_muted</item>
+        <item name="dsPrimaryColor">@color/dark_primary</item>
+        <item name="dsAccentColor">@color/dark_accent</item>
+        <item name="dsDangerColor">@color/dark_danger</item>
+    </style>
+
+    <!-- System default (light in day mode, overridden in values-night) -->
+    <style name="AppTheme" parent="AppTheme.Light" />
+</resources>

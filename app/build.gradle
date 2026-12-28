@@ -1,0 +1,97 @@
+plugins {
+    id 'com.android.application'
+}
+
+def ksPropsFile = rootProject.file("keystore.properties")
+def ksProps = new Properties()
+def ksReady = false
+def ksStoreFile = null
+def ksStorePassword = null
+def ksKeyAlias = null
+def ksKeyPassword = null
+
+if (ksPropsFile.exists()) {
+    ksPropsFile.withReader('UTF-8') { ksProps.load(it) }
+    def sf = ksProps.getProperty("storeFile")
+    if (sf != null && !sf.trim().isEmpty()) {
+        ksStoreFile = file(sf.trim())
+        ksStorePassword = ksProps.getProperty("storePassword") ?: ksProps.getProperty("ksPass")
+        ksKeyAlias = ksProps.getProperty("keyAlias") ?: ksProps.getProperty("ksAlias")
+        ksKeyPassword = ksProps.getProperty("keyPassword") ?: ksProps.getProperty("ksKeyPass")
+        ksReady = ksStoreFile.exists()
+    }
+}
+
+android {
+    namespace 'com.vezir.docstudio'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.vezir.docstudio"
+        minSdk 21
+        targetSdk 36
+        versionCode 2
+        versionName "1.1.0"
+    }
+
+    base {
+        archivesName = "VezirDocStudio-v${defaultConfig.versionName}-vc${defaultConfig.versionCode}"
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    bundle {
+        language {
+            enableSplit = true
+        }
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+        error 'NewApi', 'MissingTranslation'
+    }
+
+    signingConfigs {
+        release {
+            if (ksReady) {
+                storeFile ksStoreFile
+                storePassword ksStorePassword
+                keyAlias ksKeyAlias
+                keyPassword ksKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (ksReady) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    packaging {
+        resources {
+            excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE', 'META-INF/LICENSE.txt', 'META-INF/NOTICE', 'META-INF/NOTICE.txt']
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
+    implementation 'org.opencv:opencv:4.11.0'
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
+}

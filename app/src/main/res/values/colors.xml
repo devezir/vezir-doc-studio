@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark palette -->
+    <color name="dark_bg">#0F172A</color>
+    <color name="dark_card_bg">#1E293B</color>
+    <color name="dark_card_border">#334155</color>
+    <color name="dark_text_main">#F8FAFC</color>
+    <color name="dark_text_muted">#94A3B8</color>
+    <color name="dark_primary">#38BDF8</color>
+    <color name="dark_accent">#10B981</color>
+    <color name="dark_danger">#EF4444</color>
+
+    <!-- Light palette -->
+    <color name="light_bg">#F8FAFC</color>
+    <color name="light_card_bg">#FFFFFF</color>
+    <color name="light_card_border">#CBD5E1</color>
+    <color name="light_text_main">#0F172A</color>
+    <color name="light_text_muted">#475569</color>
+    <color name="light_primary">#0284C7</color>
+    <color name="light_accent">#059669</color>
+    <color name="light_danger">#DC2626</color>
+</resources>
