@@ -37,6 +37,7 @@ public class CornerCropView extends View {
     private boolean eraserMode = false;
     private float brushRadiusPx = 30f;
     private final Deque<Bitmap> undoStack = new ArrayDeque<>();
+    private Runnable onEraseListener;
 
     private float touchX, touchY;
     private boolean isDragging = false;
@@ -409,6 +410,10 @@ public class CornerCropView extends View {
         return false;
     }
 
+    public void setOnEraseListener(Runnable listener) {
+        this.onEraseListener = listener;
+    }
+
     private void eraseStroke(float x1, float y1, float x2, float y2) {
         Canvas c = new Canvas(displayBitmap);
         erasePaint.setStrokeWidth(brushRadiusPx * 2f);
@@ -416,6 +421,9 @@ public class CornerCropView extends View {
             c.drawCircle(x1, y1, brushRadiusPx, erasePaint);
         } else {
             c.drawLine(x1, y1, x2, y2, erasePaint);
+        }
+        if (onEraseListener != null) {
+            onEraseListener.run();
         }
         invalidate();
     }

@@ -117,7 +117,7 @@ public final class ExportOrchestrator {
         }
 
         int total = pages.size();
-        OcrEngine.Session ocrSession = null;
+        OcrEngine.Session[] sharedOcr = new OcrEngine.Session[1];
         Map<String, PDDocument> srcCache = new HashMap<>();
         try {
             for (int i = 0; i < total; i++) {
@@ -131,14 +131,14 @@ public final class ExportOrchestrator {
                     if (fileUri == null) throw new IOException("Could not create PDF file");
                     List<PageItem> single = new ArrayList<>(1);
                     single.add(page);
-                    exportSinglePdf(ctx, single, opts, fileUri, null);
+                    exportSinglePdf(ctx, single, opts, fileUri, null, sharedOcr);
                 } else if (format == ExportFormat.TXT_PER_PAGE) {
                     if (listener != null) listener.onProgress(i + 1, total, true);
                     Uri fileUri = DocumentsContract.createDocument(
                             ctx.getContentResolver(), parentUri, "text/plain", baseName + ".txt");
                     if (fileUri == null) throw new IOException("Could not create TXT file");
-                    OcrResultHolder holder = ensureOcrForTxt(ctx, ocrSession, srcCache, page, opts);
-                    ocrSession = holder.session;
+                    OcrResultHolder holder = ensureOcrForTxt(ctx, sharedOcr[0], srcCache, page, opts);
+                    sharedOcr[0] = holder.session;
                     try (OutputStream os = ctx.getContentResolver().openOutputStream(fileUri)) {
                         if (os == null) throw new IOException("Cannot open TXT output");
                         os.write(holder.text.getBytes(StandardCharsets.UTF_8));
@@ -179,7 +179,7 @@ public final class ExportOrchestrator {
                 }
             }
         } finally {
-            closeSession(ocrSession);
+            closeSession(sharedOcr[0]);
             closePdfCache(srcCache);
         }
     }
@@ -187,9 +187,17 @@ public final class ExportOrchestrator {
     private static void exportSinglePdf(Context ctx, List<PageItem> pages,
                                         ExportOptions opts, Uri targetUri,
                                         ProgressListener listener) throws IOException {
+        exportSinglePdf(ctx, pages, opts, targetUri, listener, null);
+    }
+
+    private static void exportSinglePdf(Context ctx, List<PageItem> pages,
+                                        ExportOptions opts, Uri targetUri,
+                                        ProgressListener listener,
+                                        OcrEngine.Session[] sharedOcrHolder) throws IOException {
         PdfExportEngine.init(ctx);
         Map<String, PDDocument> srcCache = new HashMap<>();
-        OcrEngine.Session ocrSession = null;
+        boolean ownsOcr = (sharedOcrHolder == null);
+        OcrEngine.Session[] ocrHolder = ownsOcr ? new OcrEngine.Session[1] : sharedOcrHolder;
         try (PDDocument outDoc = new PDDocument()) {
             PdfExportEngine.FontCache fonts = new PdfExportEngine.FontCache(ctx, outDoc);
             int total = pages.size();
@@ -219,10 +227,10 @@ public final class ExportOrchestrator {
                         Bitmap ocrBmp = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
                         if (ocrBmp != rp.bitmap) rp.bitmap.recycle();
                         try {
-                            if (ocrSession == null) {
-                                ocrSession = new OcrEngine.Session(ctx, opts.ocrLangSpec);
+                            if (ocrHolder[0] == null) {
+                                ocrHolder[0] = new OcrEngine.Session(ctx, opts.ocrLangSpec);
                             }
-                            newWords = ocrSession.recognizeWords(ocrBmp);
+                            newWords = ocrHolder[0].recognizeWords(ocrBmp);
                         } finally {
                             ocrBmp.recycle();
                         }
@@ -255,10 +263,10 @@ public final class ExportOrchestrator {
                     List<OcrWord> words = null;
                     if (ocrAct == OcrAction.RE_OCR) {
                         if (listener != null) listener.onProgress(i + 1, total, true);
-                        if (ocrSession == null) {
-                            ocrSession = new OcrEngine.Session(ctx, opts.ocrLangSpec);
+                        if (ocrHolder[0] == null) {
+                            ocrHolder[0] = new OcrEngine.Session(ctx, opts.ocrLangSpec);
                         }
-                        words = ocrSession.recognizeWords(fittedBmp);
+                        words = ocrHolder[0].recognizeWords(fittedBmp);
                     } else if (ocrAct == OcrAction.KEEP
                             && sf.isPdf && !page.geometryModified
                             && page.textLayerKind != TextLayerKind.NONE) {
@@ -302,15 +310,23 @@ public final class ExportOrchestrator {
                 PdfExportEngine.save(outDoc, os);
             }
         } finally {
-            closeSession(ocrSession);
+            if (ownsOcr) {
+                closeSession(ocrHolder[0]);
+            }
             closePdfCache(srcCache);
         }
     }
 
     private static Bitmap loadBaseBitmapForExport(Context ctx, SourceFile sf, PageItem page) throws IOException {
         if (page.isEditedRaster()) {
-            return BitmapFilterUtils.decodeSampledFile(
+            Bitmap b = BitmapFilterUtils.decodeSampledFile(
                     new File(page.editedImagePath), BitmapFilterUtils.DEFAULT_MAX_PIXELS);
+            if (b != null) {
+                Bitmap rot = BitmapFilterUtils.rotateIfNeeded(b, page.rotationDegrees);
+                if (rot != b) b.recycle();
+                return rot;
+            }
+            return null;
         }
         Uri uri = Uri.parse(sf.uriString);
         if (sf.isPdf) {
@@ -413,17 +429,25 @@ public final class ExportOrchestrator {
     private static void exportSingleTxt(Context ctx, List<PageItem> pages,
                                         ExportOptions opts, Uri targetUri,
                                         ProgressListener listener) throws IOException {
+        exportSingleTxt(ctx, pages, opts, targetUri, listener, null);
+    }
+
+    private static void exportSingleTxt(Context ctx, List<PageItem> pages,
+                                        ExportOptions opts, Uri targetUri,
+                                        ProgressListener listener,
+                                        OcrEngine.Session[] sharedOcrHolder) throws IOException {
         PdfExportEngine.init(ctx);
         Map<String, PDDocument> srcCache = new HashMap<>();
-        OcrEngine.Session ocrSession = null;
+        boolean ownsOcr = (sharedOcrHolder == null);
+        OcrEngine.Session[] ocrHolder = ownsOcr ? new OcrEngine.Session[1] : sharedOcrHolder;
         StringBuilder out = new StringBuilder();
         try {
             int total = pages.size();
             for (int i = 0; i < total; i++) {
                 if (listener != null) listener.onProgress(i + 1, total, true);
                 PageItem page = pages.get(i);
-                OcrResultHolder holder = ensureOcrForTxt(ctx, ocrSession, srcCache, page, opts);
-                ocrSession = holder.session;
+                OcrResultHolder holder = ensureOcrForTxt(ctx, ocrHolder[0], srcCache, page, opts);
+                ocrHolder[0] = holder.session;
                 if (i > 0) out.append("\n\n");
                 out.append("--- ").append(ctx.getString(R.string.page_card_label, i + 1)).append(" ---\n");
                 if (!holder.text.isEmpty()) {
@@ -435,7 +459,9 @@ public final class ExportOrchestrator {
                 os.write(out.toString().getBytes(StandardCharsets.UTF_8));
             }
         } finally {
-            closeSession(ocrSession);
+            if (ownsOcr) {
+                closeSession(ocrHolder[0]);
+            }
             closePdfCache(srcCache);
         }
     }
@@ -480,31 +506,36 @@ public final class ExportOrchestrator {
             totalPagesAll += e.getValue().size();
         }
         int processedPages = 0;
+        OcrEngine.Session[] sharedOcr = new OcrEngine.Session[1];
 
-        for (int i = 0; i < totalFiles; i++) {
-            Map.Entry<String, List<PageItem>> entry = nonEmpty.get(i);
-            final int pageOffset = processedPages;
-            final int grandTotal = Math.max(1, totalPagesAll);
-            ProgressListener pageProgress = (listener == null) ? null
-                    : (cur, subTotal, isOcr) -> listener.onProgress(pageOffset + cur, grandTotal, isOcr);
+        try {
+            for (int i = 0; i < totalFiles; i++) {
+                Map.Entry<String, List<PageItem>> entry = nonEmpty.get(i);
+                final int pageOffset = processedPages;
+                final int grandTotal = Math.max(1, totalPagesAll);
+                ProgressListener pageProgress = (listener == null) ? null
+                        : (cur, subTotal, isOcr) -> listener.onProgress(pageOffset + cur, grandTotal, isOcr);
 
-            SourceFile sf = StudioSession.get().findFileById(entry.getKey());
-            String base = buildUniqueBaseName(sf != null ? sf.displayName : null, i + 1, usedNames);
-            String fileName = base + ext;
+                SourceFile sf = StudioSession.get().findFileById(entry.getKey());
+                String base = buildUniqueBaseName(sf != null ? sf.displayName : null, i + 1, usedNames);
+                String fileName = base + ext;
 
-            Uri fileUri = DocumentsContract.createDocument(
-                    ctx.getContentResolver(), parentUri, mime, fileName);
-            if (fileUri == null) {
-                throw new IOException("Could not create batch output file: " + fileName);
+                Uri fileUri = DocumentsContract.createDocument(
+                        ctx.getContentResolver(), parentUri, mime, fileName);
+                if (fileUri == null) {
+                    throw new IOException("Could not create batch output file: " + fileName);
+                }
+                if (isTiff) {
+                    exportMultiPageTiff(ctx, entry.getValue(), opts, fileUri, pageProgress);
+                } else if (isTxt) {
+                    exportSingleTxt(ctx, entry.getValue(), opts, fileUri, pageProgress, sharedOcr);
+                } else {
+                    exportSinglePdf(ctx, entry.getValue(), opts, fileUri, pageProgress, sharedOcr);
+                }
+                processedPages += entry.getValue().size();
             }
-            if (isTiff) {
-                exportMultiPageTiff(ctx, entry.getValue(), opts, fileUri, pageProgress);
-            } else if (isTxt) {
-                exportSingleTxt(ctx, entry.getValue(), opts, fileUri, pageProgress);
-            } else {
-                exportSinglePdf(ctx, entry.getValue(), opts, fileUri, pageProgress);
-            }
-            processedPages += entry.getValue().size();
+        } finally {
+            closeSession(sharedOcr[0]);
         }
     }
 

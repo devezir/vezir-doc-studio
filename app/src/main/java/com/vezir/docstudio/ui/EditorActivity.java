@@ -115,6 +115,7 @@ public class EditorActivity extends Activity {
 
         // Ana canvas
         cropView = new CornerCropView(this);
+        cropView.setOnEraseListener(() -> rasterDirty = true);
         cropView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(cropView);
@@ -173,7 +174,15 @@ public class EditorActivity extends Activity {
         eraserBtn.setOnClickListener(v -> toggleEraser());
         tools.addView(eraserBtn);
 
-        addTool(tools, getString(R.string.btn_undo), v -> cropView.undo());
+        addTool(tools, getString(R.string.btn_undo), v -> {
+            if (cropView.undo()) {
+                previewFilterShowing = false;
+                snapshotCleanIfShowing();
+                if (pendingFilterMode != FilterMode.ORIGINAL) {
+                    showFilterPreviewAsync(pendingFilterMode, null);
+                }
+            }
+        });
         addTool(tools, getString(R.string.btn_apply_magic), v -> applyFilterPreview(FilterMode.MAGIC_COLOR));
         addTool(tools, getString(R.string.btn_apply_bw), v -> applyFilterPreview(FilterMode.BW_ADAPTIVE));
         addTool(tools, getString(R.string.btn_apply_orig), v -> applyFilterPreview(FilterMode.ORIGINAL));
@@ -331,9 +340,6 @@ public class EditorActivity extends Activity {
             previewFilterShowing = false;
             cropView.setBitmap(clean, cropView.getCorners());
         }
-        if (next) {
-            rasterDirty = true;
-        }
         cropView.setEraserMode(next);
         eraserBtn.setTextColor(ThemeHelper.resolveColor(this,
                 next ? R.attr.dsPrimaryColor : R.attr.dsTextMainColor));
@@ -358,6 +364,10 @@ public class EditorActivity extends Activity {
     }
 
     private void showFilterPreviewAsync(FilterMode mode) {
+        showFilterPreviewAsync(mode, null);
+    }
+
+    private void showFilterPreviewAsync(FilterMode mode, final String doneStatusOverride) {
         Bitmap clean = getCleanSource();
         if (clean == null) return;
         statusText.setText(getString(R.string.status_analyzing));
@@ -369,7 +379,9 @@ public class EditorActivity extends Activity {
                 previewFilterShowing = true;
                 cropView.replacePreviewBitmapPreserveState(filtered);
                 recycleSafe(filtered);
-                statusText.setText(getString(R.string.status_ready));
+                statusText.setText(doneStatusOverride != null
+                        ? doneStatusOverride
+                        : getString(R.string.status_ready));
             });
         });
     }
@@ -441,7 +453,7 @@ public class EditorActivity extends Activity {
                     previewFilterShowing = false;
                     cropView.setBitmap(savedSnap, null);
                     if (pendingFilterMode != FilterMode.ORIGINAL) {
-                        showFilterPreviewAsync(pendingFilterMode);
+                        showFilterPreviewAsync(pendingFilterMode, getString(R.string.status_saved));
                     } else {
                         statusText.setText(getString(R.string.status_saved));
                     }

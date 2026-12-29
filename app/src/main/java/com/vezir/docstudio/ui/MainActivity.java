@@ -142,6 +142,7 @@ public class MainActivity extends Activity {
 
     private File pendingCameraFile;
     private ExportFormat pendingFolderFormat;
+    private volatile boolean isExporting = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -258,8 +259,15 @@ public class MainActivity extends Activity {
         epLp.setMarginEnd(ThemeHelper.dp(this, 8));
         editPagesBtn.setLayoutParams(epLp);
         editPagesBtn.setOnClickListener(v -> {
+            if (isExporting) {
+                return;
+            }
             if (StudioSession.get().getFiles().isEmpty()) {
                 setStatus(getString(R.string.status_no_files));
+                return;
+            }
+            if (StudioSession.get().hasAnalyzingFiles()) {
+                setStatus(getString(R.string.status_analyzing));
                 return;
             }
             StudioSession.get().ensurePagesBuilt();
@@ -270,6 +278,9 @@ public class MainActivity extends Activity {
         Button clearBtn = UiKit.makeButton(this, getString(R.string.btn_clear_all), false);
         clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         clearBtn.setOnClickListener(v -> {
+            if (isExporting) {
+                return;
+            }
             StudioSession.get().clearAll();
             refreshAllSummaries();
             setStatus(getString(R.string.status_ready));
@@ -546,6 +557,10 @@ public class MainActivity extends Activity {
         skipDigitalCheck.setText(R.string.ocr_skip_digital);
         skipDigitalCheck.setChecked(true);
         skipDigitalCheck.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
+        skipDigitalCheck.setOnCheckedChangeListener((btn, checked) -> {
+            updateOcrSummary();
+            updateExportSummary();
+        });
         body.addView(skipDigitalCheck);
 
         TextView digitalNote = UiKit.makeText(this, getString(R.string.ocr_digital_note), 11f, true);
@@ -975,8 +990,15 @@ public class MainActivity extends Activity {
     }
 
     private void launchSaveFile(int reqCode, String mime, String suggestedName) {
+        if (isExporting) {
+            return;
+        }
         if (StudioSession.get().getFiles().isEmpty()) {
             setStatus(getString(R.string.status_no_files));
+            return;
+        }
+        if (StudioSession.get().hasAnalyzingFiles()) {
+            setStatus(getString(R.string.status_analyzing));
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -987,8 +1009,15 @@ public class MainActivity extends Activity {
     }
 
     private void launchSaveFolder(ExportFormat fmt) {
+        if (isExporting) {
+            return;
+        }
         if (StudioSession.get().getFiles().isEmpty()) {
             setStatus(getString(R.string.status_no_files));
+            return;
+        }
+        if (StudioSession.get().hasAnalyzingFiles()) {
+            setStatus(getString(R.string.status_analyzing));
             return;
         }
         pendingFolderFormat = fmt;
@@ -1033,6 +1062,7 @@ public class MainActivity extends Activity {
             final SourceFile sf = StudioSession.get().addFile(uri.toString(), pendingCameraFile.getName(),
                     pendingCameraFile.length(), false, false);
             probeImageSourceSize(sf, uri);
+            StudioSession.get().ensurePagesBuilt();
             refreshAllSummaries();
         } else if (requestCode == REQ_SAVE_PDF && data != null && data.getData() != null) {
             runExport(ExportFormat.PDF_SINGLE, data.getData(), false);
@@ -1114,15 +1144,29 @@ public class MainActivity extends Activity {
                 ErrorLogStore.record(MainActivity.this, "IMPORT_FILE [" + (isPdf ? "PDF" : (isTiff ? "TIFF" : "IMG")) + "]", e);
             }
             mainHandler.post(() -> {
+                if (sf.status == SourceFile.Status.READY) {
+                    StudioSession.get().ensurePagesBuilt();
+                }
                 refreshAllSummaries();
-                setStatus(sf.status == SourceFile.Status.ERROR
-                        ? getString(R.string.status_error, sf.errorMessage)
-                        : getString(R.string.status_ready));
+                if (sf.status == SourceFile.Status.ERROR) {
+                    setStatus(getString(R.string.status_error, sf.errorMessage));
+                } else if (StudioSession.get().hasAnalyzingFiles()) {
+                    setStatus(getString(R.string.status_analyzing));
+                } else {
+                    setStatus(getString(R.string.status_ready));
+                }
             });
         });
     }
 
     private void runExport(final ExportFormat format, final Uri targetUri, final boolean isFolder) {
+        if (isExporting) {
+            return;
+        }
+        if (StudioSession.get().hasAnalyzingFiles()) {
+            setStatus(getString(R.string.status_analyzing));
+            return;
+        }
         StudioSession.get().ensurePagesBuilt();
         final List<PageItem> pages = StudioSession.get().getPages();
         if (pages.isEmpty()) {
@@ -1186,6 +1230,7 @@ public class MainActivity extends Activity {
             }
         }
 
+        isExporting = true;
         executor.execute(() -> {
             try {
                 ExportOrchestrator.ProgressListener listener = (cur, total, isOcr) ->
@@ -1202,6 +1247,8 @@ public class MainActivity extends Activity {
                 String modeTag = opts.overrideFilter != null ? opts.overrideFilter.name() : "PER_PAGE";
                 ErrorLogStore.record(MainActivity.this, "EXPORT_" + format.name() + " [" + modeTag + "]", e);
                 mainHandler.post(() -> setStatus(getString(R.string.status_export_error, ErrorLogStore.formatShortError(e))));
+            } finally {
+                mainHandler.post(() -> isExporting = false);
             }
         });
     }
@@ -1269,6 +1316,7 @@ public class MainActivity extends Activity {
 
             Button up = UiKit.makeCompactButton(this, "▲", false);
             up.setOnClickListener(v -> {
+                if (isExporting) return;
                 StudioSession.get().moveFile(idx, -1);
                 refreshAllSummaries();
             });
@@ -1276,6 +1324,7 @@ public class MainActivity extends Activity {
 
             Button down = UiKit.makeCompactButton(this, "▼", false);
             down.setOnClickListener(v -> {
+                if (isExporting) return;
                 StudioSession.get().moveFile(idx, 1);
                 refreshAllSummaries();
             });
@@ -1284,6 +1333,7 @@ public class MainActivity extends Activity {
             Button del = UiKit.makeCompactButton(this, "✕", false);
             del.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsDangerColor));
             del.setOnClickListener(v -> {
+                if (isExporting) return;
                 StudioSession.get().removeFile(sf.id);
                 refreshAllSummaries();
             });

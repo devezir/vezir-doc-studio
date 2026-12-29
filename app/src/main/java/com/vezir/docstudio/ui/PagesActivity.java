@@ -547,13 +547,14 @@ public class PagesActivity extends Activity {
             if (page.isEditedRaster()) {
                 raw = BitmapFilterUtils.decodeSampledFile(new File(page.editedImagePath), 400_000L);
                 if (raw == null) return null;
-                // Duzenlenmis PNG zaten dondurulmus olarak kaydedildi
+                Bitmap rot = BitmapFilterUtils.rotateIfNeeded(raw, page.rotationDegrees);
+                if (rot != raw) raw.recycle();
                 if (page.filterMode != FilterMode.ORIGINAL) {
-                    Bitmap filt = BitmapFilterUtils.applyFilterCopy(raw, page.filterMode);
-                    raw.recycle();
+                    Bitmap filt = BitmapFilterUtils.applyFilterCopy(rot, page.filterMode);
+                    rot.recycle();
                     return filt;
                 }
-                return raw;
+                return rot;
             }
             SourceFile sf = StudioSession.get().findFileById(page.sourceFileId);
             if (sf == null) return null;

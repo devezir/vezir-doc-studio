@@ -127,11 +127,24 @@ public final class StudioSession {
         pages.clear();
     }
 
+    public synchronized boolean hasAnalyzingFiles() {
+        for (SourceFile sf : files) {
+            if (sf.status == SourceFile.Status.ANALYZING) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Henuz page listesine eklenmemis dosyalardan PageItem ogelerini olusturur.
+     * Henuz page listesine eklenmemis ve READY durumundaki dosyalardan PageItem ogelerini olusturur.
+     * ANALYZING veya ERROR dosyalari atlanir (sahte 1 sayfa olusmasini onler).
      */
     public synchronized void ensurePagesBuilt() {
         for (SourceFile sf : files) {
+            if (sf.status != SourceFile.Status.READY) {
+                continue;
+            }
             boolean exists = false;
             for (PageItem p : pages) {
                 if (p.sourceFileId.equals(sf.id)) {
@@ -180,8 +193,10 @@ public final class StudioSession {
 
     public synchronized void replacePages(List<PageItem> updated) {
         Set<String> keptIds = new HashSet<>();
+        Set<String> keptFileIds = new HashSet<>();
         for (PageItem p : updated) {
             keptIds.add(p.id);
+            keptFileIds.add(p.sourceFileId);
         }
         for (PageItem old : pages) {
             if (!keptIds.contains(old.id)) {
@@ -190,13 +205,26 @@ public final class StudioSession {
         }
         pages.clear();
         pages.addAll(updated);
+
+        // Tum sayfalari silinen dosyalari files listesinden de kaldir
+        for (int i = files.size() - 1; i >= 0; i--) {
+            SourceFile sf = files.get(i);
+            if (!keptFileIds.contains(sf.id)) {
+                deleteImportedFile(sf);
+                files.remove(i);
+            }
+        }
     }
 
     public static Bitmap loadFullBitmap(Context ctx, PageItem page) throws IOException {
         if (page.isEditedRaster()) {
             Bitmap b = BitmapFilterUtils.decodeSampledFile(
                     new File(page.editedImagePath), BitmapFilterUtils.DEFAULT_MAX_PIXELS);
-            if (b != null) return b;
+            if (b != null) {
+                Bitmap rot = BitmapFilterUtils.rotateIfNeeded(b, page.rotationDegrees);
+                if (rot != b) b.recycle();
+                return rot;
+            }
         }
         SourceFile sf = get().findFileById(page.sourceFileId);
         if (sf == null) return null;
