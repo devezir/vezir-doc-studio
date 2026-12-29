@@ -22,6 +22,7 @@ import com.vezir.docstudio.engine.PerspectiveWarper;
 import com.vezir.docstudio.model.CornerPoint;
 import com.vezir.docstudio.model.FilterMode;
 import com.vezir.docstudio.model.PageItem;
+import com.vezir.docstudio.ui.editor.EditorSessionState;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -324,7 +325,6 @@ public class EditorActivity extends Activity {
             cleanWorkingBitmap = rot;
         }
         previewFilterShowing = false;
-        rasterDirty = true;
         editorRotatedDeg = (editorRotatedDeg + 90) % 360;
         cropView.setBitmap(cleanWorkingBitmap, null);
         if (pendingFilterMode != FilterMode.ORIGINAL) {
@@ -394,10 +394,14 @@ public class EditorActivity extends Activity {
 
         final boolean cornersModified = cropView.hasModifiedCorners();
         final CornerPoint[] pts = cornersModified ? cropView.getCorners() : null;
-        final boolean needRasterSave = rasterDirty || cornersModified || page.isEditedRaster();
+        final boolean needRasterSave = EditorSessionState.needsRasterSave(rasterDirty, cornersModified);
 
         if (!needRasterSave) {
-            // Yalnizca filtre degistiyse vektor PDF korunur!
+            // Yalnizca filtre ve/veya dondurme degistiyse vektor PDF (veya mevcut PNG) yeniden yazilmadan korunur
+            if (editorRotatedDeg != 0) {
+                page.rotationDegrees = EditorSessionState.applyNonRasterRotation(page.rotationDegrees, editorRotatedDeg);
+                editorRotatedDeg = 0;
+            }
             page.corners = null;
             statusText.setText(getString(R.string.status_saved));
             return;
@@ -424,19 +428,17 @@ public class EditorActivity extends Activity {
                 }
 
                 // Fiziksel boyutu koru (90/270 dondurmede en/boy takasi; kirpmada yeni oran)
-                float prevW = page.getEffectiveSourceWidthPt();
-                float prevH = page.getEffectiveSourceHeightPt();
-                boolean swappedInEditor = (editorRotatedDeg % 180) == 90;
-                float effW = swappedInEditor ? prevH : prevW;
-                float effH = swappedInEditor ? prevW : prevH;
-                if (!cornersModified && !geometryDirty) {
-                    page.sourceWidthPt = effW;
-                    page.sourceHeightPt = effH;
-                } else if (finalBmp.getWidth() > 0 && finalBmp.getHeight() > 0) {
-                    page.sourceWidthPt = effW;
-                    page.sourceHeightPt = effW * ((float) finalBmp.getHeight() / (float) finalBmp.getWidth());
-                }
-                page.bakedRotationDegrees = (page.bakedRotationDegrees + page.rotationDegrees + editorRotatedDeg) % 360;
+                float[] nextDims = EditorSessionState.computeBakedDimensions(
+                        page.getEffectiveSourceWidthPt(),
+                        page.getEffectiveSourceHeightPt(),
+                        editorRotatedDeg,
+                        cornersModified || geometryDirty,
+                        finalBmp.getWidth(),
+                        finalBmp.getHeight());
+                page.sourceWidthPt = nextDims[0];
+                page.sourceHeightPt = nextDims[1];
+                page.bakedRotationDegrees = EditorSessionState.applyBakedRotation(
+                        page.bakedRotationDegrees, page.rotationDegrees, editorRotatedDeg);
                 page.rotationDegrees = 0; // Kaydedilen PNG zaten dondurulmus durumda
                 page.corners = null;
 

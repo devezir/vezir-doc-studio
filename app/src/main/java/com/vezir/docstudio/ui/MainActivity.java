@@ -34,9 +34,12 @@ import com.vezir.docstudio.R;
 import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.ErrorLogStore;
 import com.vezir.docstudio.data.ExportOrchestrator;
+import com.vezir.docstudio.data.ImportService;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.data.TempImageProvider;
 import com.vezir.docstudio.data.ThemeHelper;
+import com.vezir.docstudio.ui.main.FileListRenderer;
+import com.vezir.docstudio.ui.main.SettingsDialogs;
 import com.vezir.docstudio.engine.BitmapFilterUtils;
 import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.engine.TessdataManager;
@@ -869,99 +872,11 @@ public class MainActivity extends Activity {
     }
 
     private void showSettingsDialog() {
-        final String[] items = new String[]{
-                getString(R.string.theme_label),
-                getString(R.string.error_log_title),
-                getString(R.string.settings_about)
-        };
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.settings_title)
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        showThemeDialog();
-                    } else if (which == 1) {
-                        showErrorLogDialog();
-                    } else {
-                        showAboutDialog();
-                    }
-                })
-                .setNegativeButton(R.string.btn_close, null)
-                .show();
-    }
-
-    private void showAboutDialog() {
-        String msg = getString(R.string.about_message, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.settings_about)
-                .setMessage(msg)
-                .setPositiveButton(R.string.btn_close, null)
-                .show();
-    }
-
-    private void showErrorLogDialog() {
-        String logs = ErrorLogStore.readAllFormatted(this);
-        if (logs.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.error_log_title)
-                    .setMessage(R.string.error_log_empty)
-                    .setPositiveButton(R.string.btn_close, null)
-                    .show();
-            return;
-        }
-
-        ScrollView sv = new ScrollView(this);
-        int p = ThemeHelper.dp(this, 14);
-        sv.setPadding(p, p, p, p);
-
-        TextView tv = UiKit.makeText(this, logs, 11.5f, false);
-        tv.setTypeface(Typeface.MONOSPACE);
-        tv.setTextIsSelectable(true);
-        sv.addView(tv);
-
-        final String reportText = logs;
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.error_log_title)
-                .setView(sv)
-                .setPositiveButton(R.string.btn_send_email, (d, w) -> {
-                    Intent mail = ErrorLogStore.buildEmailIntent(MainActivity.this, reportText);
-                    try {
-                        startActivity(Intent.createChooser(mail, getString(R.string.btn_send_email)));
-                    } catch (Exception e) {
-                        setStatus(getString(R.string.status_email_unavailable));
-                    }
-                })
-                .setNeutralButton(R.string.btn_copy, (d, w) -> {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("Vezir Error Log", reportText));
-                        setStatus(getString(R.string.status_copied));
-                    }
-                })
-                .setNegativeButton(R.string.btn_clear_logs, (d, w) -> {
-                    ErrorLogStore.clear(MainActivity.this);
-                    setStatus(getString(R.string.status_logs_cleared));
-                })
-                .show();
-    }
-
-    private void showThemeDialog() {
-        final String[] items = new String[]{
-                getString(R.string.theme_system),
-                getString(R.string.theme_dark),
-                getString(R.string.theme_light)
-        };
-        int cur = AppPrefs.getThemeMode(this);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.theme_label)
-                .setSingleChoiceItems(items, cur, (dialog, which) -> {
-                    AppPrefs.setThemeMode(MainActivity.this, which);
-                    dialog.dismiss();
-                    recreate();
-                })
-                .show();
+        SettingsDialogs.showSettings(this, this::setStatus);
     }
 
     private void openDocumentPicker() {
+        if (isExporting) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -972,6 +887,7 @@ public class MainActivity extends Activity {
     }
 
     private void openCamera() {
+        if (isExporting) return;
         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         if (intent.resolveActivity(getPackageManager()) == null) {
             setStatus(getString(R.string.status_camera_unavailable));
@@ -1026,7 +942,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleIncomingIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null || isExporting) return;
         String action = intent.getAction();
         if (Intent.ACTION_SEND.equals(action)) {
             Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -1076,27 +992,16 @@ public class MainActivity extends Activity {
     }
 
     private void tryPersistPermission(Uri uri) {
-        try {
-            getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (SecurityException ignored) {
-        }
+        ImportService.tryPersistPermission(this, uri);
     }
 
     private void probeImageSourceSize(SourceFile sf, Uri uri) {
-        sf.pageSizesPt.clear();
-        sf.pageTextKinds.clear();
-        int[] dims = BitmapFilterUtils.probeImageDimensions(this, uri);
-        boolean landscape = dims[0] > dims[1];
-        float[] a4 = PageSizeSpec.ofPreset(PaperSize.A4).resolveForOrientation(landscape);
-        sf.pageSizesPt.add(a4);
-        sf.pageTextKinds.add(TextLayerKind.NONE);
-        sf.pageCount = 1;
-        sf.status = SourceFile.Status.READY;
+        ImportService.probeImageSourceSize(this, sf, uri);
     }
 
     private void addUri(Uri uri) {
-        String name = queryDisplayName(uri);
-        long size = querySize(uri);
+        String name = ImportService.queryDisplayName(this, uri);
+        long size = ImportService.querySize(this, uri);
         String lower = name.toLowerCase();
         String mime = getContentResolver().getType(uri);
         boolean isPdf = lower.endsWith(".pdf") || "application/pdf".equalsIgnoreCase(mime);
@@ -1109,35 +1014,7 @@ public class MainActivity extends Activity {
 
         executor.execute(() -> {
             try {
-                StudioSession.copySourceToLocalCache(MainActivity.this, sf);
-                Uri localUri = Uri.parse(sf.uriString);
-                if (isPdf) {
-                    PdfRenderEngine.analyzePdfMetadata(MainActivity.this, sf);
-                } else if (isTiff) {
-                    List<TiffReader.TiffPageInfo> infos = TiffReader.readPageInfos(MainActivity.this, localUri);
-                    sf.pageSizesPt.clear();
-                    sf.pageTextKinds.clear();
-                    if (!infos.isEmpty()) {
-                        for (TiffReader.TiffPageInfo info : infos) {
-                            sf.pageSizesPt.add(new float[]{info.widthPt(), info.heightPt()});
-                            sf.pageTextKinds.add(TextLayerKind.NONE);
-                        }
-                        sf.pageCount = infos.size();
-                    } else {
-                        try {
-                            sf.pageCount = Math.max(1, TiffReader.getPageCount(MainActivity.this, localUri));
-                        } catch (Exception e) {
-                            sf.pageCount = 1;
-                        }
-                        for (int k = 0; k < sf.pageCount; k++) {
-                            sf.pageSizesPt.add(new float[]{PaperSize.A4.widthPt(), PaperSize.A4.heightPt()});
-                            sf.pageTextKinds.add(TextLayerKind.NONE);
-                        }
-                    }
-                    sf.status = SourceFile.Status.READY;
-                } else {
-                    probeImageSourceSize(sf, localUri);
-                }
+                ImportService.analyzeImportedFile(MainActivity.this, sf, isPdf, isTiff);
             } catch (Exception e) {
                 sf.status = SourceFile.Status.ERROR;
                 sf.errorMessage = ErrorLogStore.formatShortError(e);
@@ -1254,117 +1131,26 @@ public class MainActivity extends Activity {
     }
 
     private void renderFileList() {
-        if (fileListContainer == null || filesHeaderTitle == null || filesHeaderSummary == null) return;
-        fileListContainer.removeAllViews();
-        List<SourceFile> list = StudioSession.get().getFiles();
-        filesHeaderTitle.setText(getString(R.string.stage_files_title, list.size()));
+        FileListRenderer.render(this, fileListContainer, filesHeaderTitle, filesHeaderSummary,
+                new FileListRenderer.Actions() {
+                    @Override
+                    public boolean isExporting() {
+                        return isExporting;
+                    }
 
-        if (list.isEmpty()) {
-            filesHeaderSummary.setText(getString(R.string.summary_files_empty));
-            TextView empty = UiKit.makeText(this, getString(R.string.stage_files_empty), 13f, true);
-            empty.setPadding(0, ThemeHelper.dp(this, 6), 0, ThemeHelper.dp(this, 6));
-            fileListContainer.addView(empty);
-            return;
-        }
+                    @Override
+                    public int countEffectivePages() {
+                        return MainActivity.this.countEffectivePages();
+                    }
 
-        int totalPages = countEffectivePages();
-        filesHeaderSummary.setText(getString(R.string.summary_files_count, list.size(), totalPages));
-
-        for (int i = 0; i < list.size(); i++) {
-            final int idx = i;
-            final SourceFile sf = list.get(i);
-
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            int p = ThemeHelper.dp(this, 8);
-            row.setPadding(p, p, p, p);
-            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rLp.bottomMargin = ThemeHelper.dp(this, 6);
-            row.setLayoutParams(rLp);
-            row.setBackground(UiKit.roundedBg(
-                    ThemeHelper.resolveColor(this, R.attr.dsBgColor),
-                    ThemeHelper.resolveColor(this, R.attr.dsCardBorderColor),
-                    ThemeHelper.dp(this, 8), ThemeHelper.dp(this, 1)));
-
-            // Dosya adi tamami gorunecek sekilde
-            TextView nameTv = UiKit.makeText(this, sf.displayName + " (" + UiKit.formatSize(sf.sizeBytes) + ")", 13.5f, false);
-            row.addView(nameTv);
-
-            LinearLayout bottomRow = new LinearLayout(this);
-            bottomRow.setOrientation(LinearLayout.HORIZONTAL);
-            bottomRow.setGravity(Gravity.CENTER_VERTICAL);
-            bottomRow.setPadding(0, ThemeHelper.dp(this, 4), 0, 0);
-
-            String meta;
-            if (sf.status == SourceFile.Status.ANALYZING) {
-                meta = getString(R.string.status_analyzing);
-            } else if (sf.status == SourceFile.Status.ERROR) {
-                meta = getString(R.string.file_meta_error);
-            } else if (sf.isPdf) {
-                meta = sf.hasTextLayer()
-                        ? getString(R.string.file_meta_pages_ocr, sf.pageCount, sf.textLayerPages.size())
-                        : getString(R.string.file_meta_pages_no_ocr, sf.pageCount);
-            } else if (sf.isTiff) {
-                meta = getString(R.string.file_meta_pages_no_ocr, Math.max(1, sf.pageCount));
-            } else {
-                meta = getString(R.string.file_meta_image);
-            }
-            TextView metaTv = UiKit.makeText(this, meta, 11.5f, true);
-            metaTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            bottomRow.addView(metaTv);
-
-            Button up = UiKit.makeCompactButton(this, "▲", false);
-            up.setOnClickListener(v -> {
-                if (isExporting) return;
-                StudioSession.get().moveFile(idx, -1);
-                refreshAllSummaries();
-            });
-            bottomRow.addView(up);
-
-            Button down = UiKit.makeCompactButton(this, "▼", false);
-            down.setOnClickListener(v -> {
-                if (isExporting) return;
-                StudioSession.get().moveFile(idx, 1);
-                refreshAllSummaries();
-            });
-            bottomRow.addView(down);
-
-            Button del = UiKit.makeCompactButton(this, "✕", false);
-            del.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsDangerColor));
-            del.setOnClickListener(v -> {
-                if (isExporting) return;
-                StudioSession.get().removeFile(sf.id);
-                refreshAllSummaries();
-            });
-            bottomRow.addView(del);
-
-            row.addView(bottomRow);
-            fileListContainer.addView(row);
-        }
+                    @Override
+                    public void onChanged() {
+                        refreshAllSummaries();
+                    }
+                });
     }
 
     private void setStatus(String msg) {
         if (statusText != null) statusText.setText(msg);
-    }
-
-    private String queryDisplayName(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst()) {
-                String n = c.getString(0);
-                if (n != null && !n.isEmpty()) return n;
-            }
-        } catch (Exception ignored) {
-        }
-        String last = uri.getLastPathSegment();
-        return last != null ? last : "document";
-    }
-
-    private long querySize(Uri uri) {
-        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
-            if (c != null && c.moveToFirst()) return c.getLong(0);
-        } catch (Exception ignored) {
-        }
-        return 0L;
     }
 }
