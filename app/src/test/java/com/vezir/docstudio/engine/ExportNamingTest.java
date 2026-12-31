@@ -29,4 +29,13 @@ public class ExportNamingTest {
         assertEquals("document_004", ExportNaming.buildUniqueBaseName("   ", 4, used));
         assertEquals("document_005", ExportNaming.buildUniqueBaseName(null, 5, used));
     }
+
+    @Test
+    public void appliesPrefixAndDateTagWithSanitization() {
+        Set<String> used = new HashSet<>();
+        String n1 = ExportNaming.buildUniqueBaseName("sozlesme.pdf", 1, used, "arsiv/2026", "2026-12-31");
+        String n2 = ExportNaming.buildUniqueBaseName("sozlesme.pdf", 2, used, "arsiv/2026", "2026-12-31");
+        assertEquals("arsiv_2026_2026-12-31_sozlesme", n1);
+        assertEquals("arsiv_2026_2026-12-31_sozlesme_2", n2);
+    }
 }

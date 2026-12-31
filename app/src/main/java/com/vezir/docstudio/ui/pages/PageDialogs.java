@@ -6,15 +6,21 @@ import android.text.InputType;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import com.vezir.docstudio.R;
+import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.data.ThemeHelper;
+import com.vezir.docstudio.engine.PageRangeParser;
 import com.vezir.docstudio.model.FilterMode;
 import com.vezir.docstudio.model.OcrAction;
 import com.vezir.docstudio.model.PageItem;
 import com.vezir.docstudio.model.PageSizeSpec;
 import com.vezir.docstudio.model.PaperSize;
+import com.vezir.docstudio.model.StudioModule;
 import com.vezir.docstudio.model.TextLayerKind;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * PagesActivity tarafindan kullanilan secim, filtre, boyut, ozel cm ve metin/OCR diyaloglari.
@@ -24,6 +30,9 @@ public final class PageDialogs {
     public interface Callback {
         void onChanged(boolean clearThumbCache);
         void onStatus(String message);
+        void onSelectBlankPages();
+        void onDuplicateSelected();
+        void onInsertBlankPage();
     }
 
     private static final PaperSize[] PRESET_SIZES = new PaperSize[]{
@@ -35,24 +44,70 @@ public final class PageDialogs {
     }
 
     public static void showSelectionMenu(Activity activity, Callback cb) {
-        final String[] items = new String[]{
-                activity.getString(R.string.btn_select_all),
-                activity.getString(R.string.btn_invert_selection),
-                activity.getString(R.string.btn_clear_selection)
-        };
+        final boolean adv = AppPrefs.isModuleEnabled(activity, StudioModule.ADVANCED_TOOLS);
+        List<String> list = new ArrayList<>();
+        list.add(activity.getString(R.string.btn_select_all));
+        list.add(activity.getString(R.string.btn_invert_selection));
+        list.add(activity.getString(R.string.btn_clear_selection));
+        if (adv) {
+            list.add(activity.getString(R.string.btn_select_blank_pages));
+            list.add(activity.getString(R.string.btn_select_range));
+            list.add(activity.getString(R.string.btn_duplicate_selected));
+            list.add(activity.getString(R.string.btn_insert_blank_page));
+        }
+        final String[] items = list.toArray(new String[0]);
         new AlertDialog.Builder(activity)
                 .setTitle(R.string.btn_selection_menu)
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         for (PageItem p : StudioSession.get().getPages()) p.selected = true;
+                        cb.onChanged(false);
                     } else if (which == 1) {
                         for (PageItem p : StudioSession.get().getPages()) p.selected = !p.selected;
-                    } else {
+                        cb.onChanged(false);
+                    } else if (which == 2) {
                         for (PageItem p : StudioSession.get().getPages()) p.selected = false;
+                        cb.onChanged(false);
+                    } else if (which == 3 && adv) {
+                        cb.onSelectBlankPages();
+                    } else if (which == 4 && adv) {
+                        showRangeSelectionDialog(activity, cb);
+                    } else if (which == 5 && adv) {
+                        cb.onDuplicateSelected();
+                    } else if (which == 6 && adv) {
+                        cb.onInsertBlankPage();
                     }
-                    cb.onChanged(false);
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
+                .show();
+    }
+
+    private static void showRangeSelectionDialog(Activity activity, Callback cb) {
+        final EditText input = new EditText(activity);
+        input.setHint(R.string.page_range_hint);
+        input.setSingleLine(true);
+        int p = ThemeHelper.dp(activity, 16);
+        LinearLayout box = new LinearLayout(activity);
+        box.setPadding(p, p / 2, p, 0);
+        box.addView(input);
+
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.btn_select_range)
+                .setView(box)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_apply, (d, w) -> {
+                    List<PageItem> pages = StudioSession.get().getPages();
+                    try {
+                        Set<Integer> indices = PageRangeParser.parse0Based(
+                                input.getText().toString(), pages.size());
+                        for (int i = 0; i < pages.size(); i++) {
+                            pages.get(i).selected = indices.contains(i);
+                        }
+                        cb.onChanged(false);
+                    } catch (IllegalArgumentException e) {
+                        cb.onStatus(activity.getString(R.string.status_invalid_page_range));
+                    }
+                })
                 .show();
     }
 

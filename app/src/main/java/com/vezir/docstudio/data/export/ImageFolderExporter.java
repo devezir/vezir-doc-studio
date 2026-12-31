@@ -3,7 +3,6 @@ package com.vezir.docstudio.data.export;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.Uri;
-import com.vezir.docstudio.data.ExportOrchestrator;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.engine.BitmapFilterUtils;
 import com.vezir.docstudio.model.FilterMode;
@@ -21,17 +20,22 @@ public final class ImageFolderExporter {
     }
 
     public static void exportPage(Context ctx, PageItem page,
-                                  ExportOrchestrator.ExportOptions opts,
+                                  ExportOptions opts,
                                   Uri fileUri, boolean isPng) throws IOException {
+        if (opts.isCancelled()) {
+            throw new ExportCancelledException();
+        }
         Bitmap raw = StudioSession.loadFullBitmap(ctx, page);
         if (raw == null) return;
         Bitmap work = raw;
         try {
-            PageSizeSpec sizeSpec = opts.overrideSize != null ? opts.overrideSize : page.targetSize;
-            if (sizeSpec != null) {
-                float[] dst = page.resolveTargetSizePt(opts.overrideSize);
+            PageSizeSpec sizeSpec = opts.pageResizeEnabled
+                    ? (opts.overrideSize != null ? opts.overrideSize : page.targetSize)
+                    : null;
+            if (sizeSpec != null || opts.targetDpi != 300) {
+                float[] dst = page.resolveTargetSizePt(opts.overrideSize, opts.pageResizeEnabled);
                 BitmapFilterUtils.FittedBitmap fitted = BitmapFilterUtils.fitBitmapToTarget(
-                        work, dst[0], dst[1], 300, BitmapFilterUtils.DEFAULT_MAX_PIXELS);
+                        work, dst[0], dst[1], opts.targetDpi, BitmapFilterUtils.DEFAULT_MAX_PIXELS);
                 work = fitted.bitmap;
             }
             FilterMode mode = opts.overrideFilter != null ? opts.overrideFilter : page.filterMode;

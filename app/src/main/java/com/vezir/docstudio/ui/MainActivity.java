@@ -3,66 +3,61 @@ package com.vezir.docstudio.ui;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
 import android.content.Intent;
-import android.database.Cursor;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
-import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
-import com.vezir.docstudio.BuildConfig;
 import com.vezir.docstudio.R;
 import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.ErrorLogStore;
-import com.vezir.docstudio.data.ExportOrchestrator;
 import com.vezir.docstudio.data.ImportService;
+import com.vezir.docstudio.data.SessionPersistence;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.data.TempImageProvider;
 import com.vezir.docstudio.data.ThemeHelper;
-import com.vezir.docstudio.ui.main.FileListRenderer;
-import com.vezir.docstudio.ui.main.SettingsDialogs;
-import com.vezir.docstudio.engine.BitmapFilterUtils;
+import com.vezir.docstudio.data.export.ExportOptions;
+import com.vezir.docstudio.data.export.ExportRunner;
+import com.vezir.docstudio.engine.OcrPolicy;
 import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.engine.TessdataManager;
-import com.vezir.docstudio.engine.TiffReader;
 import com.vezir.docstudio.model.ExportFormat;
-import com.vezir.docstudio.model.FilterMode;
 import com.vezir.docstudio.model.OcrAction;
 import com.vezir.docstudio.model.PageItem;
-import com.vezir.docstudio.model.PageSizeSpec;
 import com.vezir.docstudio.model.PaperSize;
 import com.vezir.docstudio.model.SourceFile;
+import com.vezir.docstudio.model.StudioModule;
 import com.vezir.docstudio.model.TextLayerKind;
+import com.vezir.docstudio.ui.main.ExportAccordionController;
+import com.vezir.docstudio.ui.main.FileListRenderer;
+import com.vezir.docstudio.ui.main.FilterAccordionController;
+import com.vezir.docstudio.ui.main.OcrAccordionController;
+import com.vezir.docstudio.ui.main.SettingsDialogs;
+import com.vezir.docstudio.ui.main.SizeAccordionController;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Asama 1: Dosyalar ekrani.
- * Kompakt ust bar (Logo + Baslik + Ayarlar), Dosya Ekle/Kamera ve 5 kapali akordiyon bolumu:
- * Eklenen Dosyalar, Boyut, Filtreler, Metin Tanima (OCR) ve Cikti (PDF / G4 TIFF / JPG / PNG / TXT).
+ * Kompakt ust bar, Dosya Ekle/Kamera ve 5 kapali akordiyon bolumu.
+ * Akordiyonlar kendi kontrolculerine, disa aktarma yasam dongusu ExportRunner'a devredilir.
  */
 public class MainActivity extends Activity {
 
@@ -73,88 +68,80 @@ public class MainActivity extends Activity {
     private static final int REQ_SAVE_FOLDER = 105;
     private static final int REQ_SAVE_TXT = 106;
 
-    private static final int SIZE_ID_KEEP = 50;
-    private static final int SIZE_ID_RESIZE = 51;
-
-    private static final int MODE_ID_KEEP = 10;
-    private static final int MODE_ID_ORIGINAL = 11;
-    private static final int MODE_ID_MAGIC = 12;
-    private static final int MODE_ID_BW = 13;
-    private static final int MODE_ID_FAX = 14;
-
-    private static final int OCR_ID_KEEP = 60;
-    private static final int OCR_ID_RE_ALL = 61;
-    private static final int OCR_ID_REMOVE_ALL = 62;
-
-    private static final int SCOPE_SINGLE = 21;
-    private static final int SCOPE_PER_FILE = 22;
-    private static final int SCOPE_PER_PAGE = 23;
-
-    private static final int FMT_PDF = 31;
-    private static final int FMT_TIFF = 32;
-    private static final int FMT_JPG = 33;
-    private static final int FMT_PNG = 34;
-    private static final int FMT_TXT = 35;
-
-    private static final PaperSize[] PRESET_SIZES = new PaperSize[]{
-            PaperSize.A5, PaperSize.A4, PaperSize.A3, PaperSize.A2,
-            PaperSize.A1, PaperSize.A0, PaperSize.LETTER, PaperSize.LEGAL
-    };
-
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService importExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService textScanExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private static final String[] OCR_LANG_CODES = new String[]{"tur+eng", "tur", "eng", "deu", "spa", "fra", "ara", "rus"};
-    private static final String[] OCR_LANG_LABELS = new String[]{
-            "TR + EN", "Türkçe (tur)", "English (eng)", "Deutsch (deu)",
-            "Español (spa)", "Français (fra)", "العربية (ara)", "Русский (rus)"
-    };
-
     private TextView statusText;
+    private LinearLayout exportProgressRow;
+    private ProgressBar exportProgressBar;
 
-    // Akordiyon 1: Eklenen Dosyalar
     private TextView filesHeaderTitle;
     private TextView filesHeaderSummary;
     private LinearLayout fileListContainer;
 
-    // Akordiyon 2: Boyut
-    private TextView sizeHeaderSummary;
-    private RadioGroup sizeRadioGroup;
-    private LinearLayout sizeControlsPanel;
-    private EditText customWidthInput;
-    private EditText customHeightInput;
-    private final Button[] presetSizeButtons = new Button[PRESET_SIZES.length];
-    private PageSizeSpec globalTargetSize = PageSizeSpec.ofPreset(PaperSize.A4);
-
-    // Akordiyon 3: Filtreler
-    private TextView filtersHeaderSummary;
-    private RadioGroup modeRadioGroup;
-
-    // Akordiyon 4: Metin Tanima (OCR)
-    private TextView ocrHeaderSummary;
-    private RadioGroup ocrRadioGroup;
-    private Spinner ocrLangSpinner;
-    private CheckBox skipDigitalCheck;
-
-    // Akordiyon 5: Cikti
-    private TextView exportHeaderSummary;
-    private RadioGroup scopeRadioGroup;
-    private RadioGroup formatRadioGroup;
-    private TextView exportInfoNote;
-    private Button exportActionBtn;
+    private Button presetsBtn;
+    private LinearLayout sizeAccCard;
+    private SizeAccordionController sizeController;
+    private FilterAccordionController filterController;
+    private OcrAccordionController ocrController;
+    private ExportAccordionController exportController;
 
     private File pendingCameraFile;
     private ExportFormat pendingFolderFormat;
-    private volatile boolean isExporting = false;
+
+    private final ExportRunner.Listener exportListener = new ExportRunner.Listener() {
+        @Override
+        public void onProgress(int current, int total, boolean isOcrStage) {
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
+            if (exportProgressBar != null && total > 0) {
+                exportProgressBar.setProgress(Math.min(100, (current * 100) / total));
+            }
+            if (current > 0) {
+                setStatus(getString(
+                        isOcrStage ? R.string.status_ocr_progress : R.string.status_exporting,
+                        current, total));
+            }
+        }
+
+        @Override
+        public void onSuccess(Uri targetUri, ExportFormat format, boolean isFolder) {
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
+            setStatus(getString(R.string.status_export_done));
+            if (!isFolder && targetUri != null) {
+                showExportDoneDialog(targetUri, format);
+            }
+        }
+
+        @Override
+        public void onCancelled() {
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
+            setStatus(getString(R.string.status_export_cancelled));
+        }
+
+        @Override
+        public void onPasswordRequired(String sourceFileId, String displayName) {
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
+            promptExportPassword(sourceFileId, displayName);
+        }
+
+        @Override
+        public void onError(String shortError) {
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
+            setStatus(getString(R.string.status_export_error, shortError));
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         ErrorLogStore.installCrashHandler(this);
         ThemeHelper.applyTheme(this);
         super.onCreate(savedInstanceState);
+        SessionPersistence.restoreIfEmpty(this);
         buildUi();
         handleIncomingIntent(getIntent());
         refreshAllSummaries();
+        importExecutor.execute(() -> SessionPersistence.cleanupOrphanCache(getApplicationContext()));
     }
 
     @Override
@@ -165,15 +152,51 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        ExportRunner.get().attachListener(exportListener);
+        if (exportProgressRow != null) {
+            exportProgressRow.setVisibility(ExportRunner.get().isExporting() ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
-        refreshAllSummaries();
+        applyModuleVisibility();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        SessionPersistence.save(this);
+    }
+
+    @Override
+    protected void onStop() {
+        ExportRunner.get().detachListener(exportListener);
+        super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        executor.shutdownNow();
+        if (pendingCameraFile != null && pendingCameraFile.exists()) {
+            boolean referenced = false;
+            String camPath = pendingCameraFile.getAbsolutePath();
+            for (SourceFile sf : StudioSession.get().getFiles()) {
+                if (sf.uriString != null && sf.uriString.contains(camPath)) {
+                    referenced = true;
+                    break;
+                }
+            }
+            if (!referenced) {
+                //noinspection ResultOfMethodCallIgnored
+                pendingCameraFile.delete();
+            }
+        }
+        importExecutor.shutdownNow();
+        textScanExecutor.shutdownNow();
     }
 
     private void buildUi() {
@@ -205,12 +228,19 @@ public class MainActivity extends Activity {
         appTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(appTitle);
 
+        presetsBtn = UiKit.makeCompactButton(this, getString(R.string.btn_presets), false);
+        LinearLayout.LayoutParams prBtnLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prBtnLp.setMarginEnd(ThemeHelper.dp(this, 6));
+        presetsBtn.setLayoutParams(prBtnLp);
+        presetsBtn.setOnClickListener(v -> showPresetsDialog());
+        header.addView(presetsBtn);
+
         Button settingsBtn = UiKit.makeCompactButton(this, getString(R.string.btn_settings), false);
-        settingsBtn.setOnClickListener(v -> showSettingsDialog());
+        settingsBtn.setOnClickListener(v -> SettingsDialogs.showSettings(this, this::setStatus, this::applyModuleVisibility));
         header.addView(settingsBtn);
         outer.addView(header);
 
-        // Kaydirilabilir icerik
         ScrollView scroll = new ScrollView(this);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -238,8 +268,30 @@ public class MainActivity extends Activity {
         // Durum satiri
         statusText = UiKit.makeText(this, getString(R.string.status_ready), 12.5f, true);
         statusText.setPadding(ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 10),
-                ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 10));
+                ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 6));
         content.addView(statusText);
+
+        // Disa aktarma ilerleme cubugu ve iptal butonu
+        exportProgressRow = new LinearLayout(this);
+        exportProgressRow.setOrientation(LinearLayout.HORIZONTAL);
+        exportProgressRow.setGravity(Gravity.CENTER_VERTICAL);
+        exportProgressRow.setVisibility(View.GONE);
+        exportProgressRow.setPadding(ThemeHelper.dp(this, 4), 0,
+                ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 10));
+
+        exportProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        exportProgressBar.setMax(100);
+        exportProgressBar.setProgress(0);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pbLp.setMarginEnd(ThemeHelper.dp(this, 8));
+        exportProgressBar.setLayoutParams(pbLp);
+        exportProgressRow.addView(exportProgressBar);
+
+        Button cancelExportBtn = UiKit.makeCompactButton(this, getString(R.string.btn_cancel), false);
+        cancelExportBtn.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsDangerColor));
+        cancelExportBtn.setOnClickListener(v -> ExportRunner.get().cancel());
+        exportProgressRow.addView(cancelExportBtn);
+        content.addView(exportProgressRow);
 
         // Akordiyon 1: Eklenen Dosyalar
         LinearLayout filesBody = new LinearLayout(this);
@@ -262,9 +314,7 @@ public class MainActivity extends Activity {
         epLp.setMarginEnd(ThemeHelper.dp(this, 8));
         editPagesBtn.setLayoutParams(epLp);
         editPagesBtn.setOnClickListener(v -> {
-            if (isExporting) {
-                return;
-            }
+            if (ExportRunner.get().isExporting()) return;
             if (StudioSession.get().getFiles().isEmpty()) {
                 setStatus(getString(R.string.status_no_files));
                 return;
@@ -281,10 +331,9 @@ public class MainActivity extends Activity {
         Button clearBtn = UiKit.makeButton(this, getString(R.string.btn_clear_all), false);
         clearBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         clearBtn.setOnClickListener(v -> {
-            if (isExporting) {
-                return;
-            }
+            if (ExportRunner.get().isExporting()) return;
             StudioSession.get().clearAll();
+            SessionPersistence.clear(MainActivity.this);
             refreshAllSummaries();
             setStatus(getString(R.string.status_ready));
         });
@@ -298,283 +347,77 @@ public class MainActivity extends Activity {
         content.addView(filesAcc.card);
 
         // Akordiyon 2: Boyut
-        LinearLayout sizeBody = buildSizeAccordionBody();
+        sizeController = new SizeAccordionController(this, new SizeAccordionController.Callback() {
+            @Override
+            public void onChanged() {
+                if (exportController != null) exportController.updateSummary();
+            }
+
+            @Override
+            public void onStatus(String message) {
+                setStatus(message);
+            }
+        });
         AccordionRefs sizeAcc = buildAccordion(getString(R.string.accordion_size_title),
-                getString(R.string.size_summary_keep), sizeBody);
-        sizeHeaderSummary = sizeAcc.summary;
-        content.addView(sizeAcc.card);
+                getString(R.string.size_summary_keep), sizeController.getBodyView());
+        sizeController.attachSummaryView(sizeAcc.summary);
+        sizeAccCard = sizeAcc.card;
+        content.addView(sizeAccCard);
 
         // Akordiyon 3: Filtreler
-        LinearLayout filtersBody = new LinearLayout(this);
-        filtersBody.setOrientation(LinearLayout.VERTICAL);
-        filtersBody.setPadding(0, ThemeHelper.dp(this, 8), 0, 0);
-
-        modeRadioGroup = new RadioGroup(this);
-        modeRadioGroup.setOrientation(RadioGroup.VERTICAL);
-        addRadio(modeRadioGroup, MODE_ID_KEEP, getString(R.string.mode_keep_per_page), true);
-        addRadio(modeRadioGroup, MODE_ID_ORIGINAL, getString(R.string.mode_original), false);
-        addRadio(modeRadioGroup, MODE_ID_MAGIC, getString(R.string.mode_magic), false);
-        addRadio(modeRadioGroup, MODE_ID_BW, getString(R.string.mode_bw), false);
-        addRadio(modeRadioGroup, MODE_ID_FAX, getString(R.string.mode_fax_300), false);
-        filtersBody.addView(modeRadioGroup);
-
-        modeRadioGroup.setOnCheckedChangeListener((group, checkedId) -> updateFilterSummary());
-
+        filterController = new FilterAccordionController(this);
         AccordionRefs filtersAcc = buildAccordion(getString(R.string.accordion_filters_title),
-                getString(R.string.summary_keep_per_page), filtersBody);
-        filtersHeaderSummary = filtersAcc.summary;
+                getString(R.string.summary_keep_per_page), filterController.getBodyView());
+        filterController.attachSummaryView(filtersAcc.summary);
         content.addView(filtersAcc.card);
 
         // Akordiyon 4: Metin Tanima (OCR)
-        LinearLayout ocrBody = buildOcrAccordionBody();
+        ocrController = new OcrAccordionController(this, () -> {
+            if (exportController != null) exportController.updateSummary();
+        });
         AccordionRefs ocrAcc = buildAccordion(getString(R.string.accordion_ocr_title),
-                getString(R.string.ocr_summary_keep, 0), ocrBody);
-        ocrHeaderSummary = ocrAcc.summary;
+                getString(R.string.ocr_summary_keep, 0), ocrController.getBodyView());
+        ocrController.attachSummaryView(ocrAcc.summary);
         content.addView(ocrAcc.card);
 
         // Akordiyon 5: Cikti
-        LinearLayout exportBody = new LinearLayout(this);
-        exportBody.setOrientation(LinearLayout.VERTICAL);
-        exportBody.setPadding(0, ThemeHelper.dp(this, 10), 0, 0);
+        exportController = new ExportAccordionController(this, new ExportAccordionController.Callback() {
+            @Override
+            public int countEffectivePages() {
+                return MainActivity.this.countEffectivePages();
+            }
 
-        TextView scopeLabel = UiKit.makeText(this, getString(R.string.export_scope_label), 12.5f, true);
-        scopeLabel.setTypeface(null, Typeface.BOLD);
-        exportBody.addView(scopeLabel);
+            @Override
+            public boolean hasAnyPendingOcr() {
+                return ocrController != null && ocrController.hasAnyPendingOcr();
+            }
 
-        scopeRadioGroup = new RadioGroup(this);
-        scopeRadioGroup.setOrientation(RadioGroup.VERTICAL);
-        addRadio(scopeRadioGroup, SCOPE_SINGLE, getString(R.string.export_scope_single), true);
-        addRadio(scopeRadioGroup, SCOPE_PER_FILE, getString(R.string.export_scope_per_file), false);
-        addRadio(scopeRadioGroup, SCOPE_PER_PAGE, getString(R.string.export_scope_per_page), false);
-        exportBody.addView(scopeRadioGroup);
-
-        TextView formatLabel = UiKit.makeText(this, getString(R.string.export_format_label), 12.5f, true);
-        formatLabel.setTypeface(null, Typeface.BOLD);
-        formatLabel.setPadding(0, ThemeHelper.dp(this, 8), 0, 0);
-        exportBody.addView(formatLabel);
-
-        formatRadioGroup = new RadioGroup(this);
-        formatRadioGroup.setOrientation(RadioGroup.VERTICAL);
-        exportBody.addView(formatRadioGroup);
-
-        exportInfoNote = UiKit.makeText(this, "", 11.5f, false);
-        exportInfoNote.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsPrimaryColor));
-        exportInfoNote.setPadding(0, ThemeHelper.dp(this, 6), 0, ThemeHelper.dp(this, 2));
-        exportInfoNote.setVisibility(View.GONE);
-        exportBody.addView(exportInfoNote);
-
-        exportActionBtn = UiKit.makeButton(this, getString(R.string.btn_export_action), true);
-        LinearLayout.LayoutParams exLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        exLp.topMargin = ThemeHelper.dp(this, 10);
-        exportActionBtn.setLayoutParams(exLp);
-        exportActionBtn.setOnClickListener(v -> triggerSelectedExport());
-        exportBody.addView(exportActionBtn);
-
-        scopeRadioGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            rebuildFormatOptions(checkedId);
-            updateExportSummary();
+            @Override
+            public void onExportRequested() {
+                triggerSelectedExport();
+            }
         });
-        formatRadioGroup.setOnCheckedChangeListener((group, checkedId) -> updateExportSummary());
-
-        AccordionRefs exportAcc = buildAccordion(getString(R.string.accordion_export_title), "", exportBody);
-        exportHeaderSummary = exportAcc.summary;
+        AccordionRefs exportAcc = buildAccordion(getString(R.string.accordion_export_title), "", exportController.getBodyView());
+        exportController.attachSummaryView(exportAcc.summary);
         content.addView(exportAcc.card);
-
-        rebuildFormatOptions(SCOPE_SINGLE);
 
         scroll.addView(content);
         outer.addView(scroll);
         setContentView(outer);
         UiKit.applySystemBarInsets(outer);
+        applyModuleVisibility();
     }
 
-    private LinearLayout buildSizeAccordionBody() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, ThemeHelper.dp(this, 8), 0, 0);
-
-        sizeRadioGroup = new RadioGroup(this);
-        sizeRadioGroup.setOrientation(RadioGroup.VERTICAL);
-        addRadio(sizeRadioGroup, SIZE_ID_KEEP, getString(R.string.size_keep_per_page), true);
-        addRadio(sizeRadioGroup, SIZE_ID_RESIZE, getString(R.string.size_resize_all), false);
-        body.addView(sizeRadioGroup);
-
-        sizeControlsPanel = new LinearLayout(this);
-        sizeControlsPanel.setOrientation(LinearLayout.VERTICAL);
-        sizeControlsPanel.setVisibility(View.GONE);
-        sizeControlsPanel.setPadding(0, ThemeHelper.dp(this, 6), 0, 0);
-
-        // Hazir boyut butonlari (2 satir x 4 buton)
-        for (int row = 0; row < 2; row++) {
-            LinearLayout presetRow = new LinearLayout(this);
-            presetRow.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            prLp.bottomMargin = ThemeHelper.dp(this, 6);
-            presetRow.setLayoutParams(prLp);
-
-            for (int col = 0; col < 4; col++) {
-                final int btnIdx = row * 4 + col;
-                final PaperSize ps = PRESET_SIZES[btnIdx];
-                Button b = UiKit.makeCompactButton(this, ps.label, false);
-                presetSizeButtons[btnIdx] = b;
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (col > 0) bLp.setMarginStart(ThemeHelper.dp(this, 4));
-                b.setLayoutParams(bLp);
-                b.setOnClickListener(v -> {
-                    globalTargetSize = PageSizeSpec.ofPreset(ps);
-                    customWidthInput.setText(String.format(Locale.US, "%.1f", ps.widthCm));
-                    customHeightInput.setText(String.format(Locale.US, "%.1f", ps.heightCm));
-                    updatePresetButtonStyles();
-                    updateSizeSummary();
-                });
-                presetRow.addView(b);
-            }
-            sizeControlsPanel.addView(presetRow);
+    private void applyModuleVisibility() {
+        if (presetsBtn != null) {
+            presetsBtn.setVisibility(AppPrefs.isModuleEnabled(this, StudioModule.QUICK_PRESETS)
+                    ? View.VISIBLE : View.GONE);
         }
-
-        // Elle cm girisi
-        LinearLayout customRow = new LinearLayout(this);
-        customRow.setOrientation(LinearLayout.HORIZONTAL);
-        customRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        customWidthInput = new EditText(this);
-        customWidthInput.setHint(R.string.size_width_cm);
-        customWidthInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        customWidthInput.setText("21.0");
-        customWidthInput.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
-        customWidthInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        customRow.addView(customWidthInput);
-
-        TextView timesTv = UiKit.makeText(this, " × ", 14f, true);
-        customRow.addView(timesTv);
-
-        customHeightInput = new EditText(this);
-        customHeightInput.setHint(R.string.size_height_cm);
-        customHeightInput.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        customHeightInput.setText("29.7");
-        customHeightInput.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
-        customHeightInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        customRow.addView(customHeightInput);
-
-        Button applyCustomBtn = UiKit.makeCompactButton(this, getString(R.string.btn_apply), true);
-        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        acLp.setMarginStart(ThemeHelper.dp(this, 6));
-        applyCustomBtn.setLayoutParams(acLp);
-        applyCustomBtn.setOnClickListener(v -> applyCustomGlobalSize());
-        customRow.addView(applyCustomBtn);
-
-        sizeControlsPanel.addView(customRow);
-        body.addView(sizeControlsPanel);
-
-        sizeRadioGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            sizeControlsPanel.setVisibility(checkedId == SIZE_ID_RESIZE ? View.VISIBLE : View.GONE);
-            updatePresetButtonStyles();
-            updateSizeSummary();
-        });
-        updatePresetButtonStyles();
-        return body;
-    }
-
-    private void updatePresetButtonStyles() {
-        int primary = ThemeHelper.resolveColor(this, R.attr.dsPrimaryColor);
-        int cardBg = ThemeHelper.resolveColor(this, R.attr.dsCardBgColor);
-        int border = ThemeHelper.resolveColor(this, R.attr.dsCardBorderColor);
-        int textMain = ThemeHelper.resolveColor(this, R.attr.dsTextMainColor);
-        int darkFg = android.graphics.Color.parseColor("#0F172A");
-        int radius = ThemeHelper.dp(this, 8);
-        int stroke = ThemeHelper.dp(this, 1);
-
-        for (int i = 0; i < PRESET_SIZES.length; i++) {
-            Button b = presetSizeButtons[i];
-            if (b == null) continue;
-            boolean active = (globalTargetSize != null && globalTargetSize.preset == PRESET_SIZES[i]);
-            b.setTextColor(active ? darkFg : textMain);
-            b.setBackground(UiKit.roundedBg(active ? primary : cardBg, active ? primary : border, radius, stroke));
+        if (sizeAccCard != null) {
+            sizeAccCard.setVisibility(AppPrefs.isModuleEnabled(this, StudioModule.PAGE_RESIZE)
+                    ? View.VISIBLE : View.GONE);
         }
-    }
-
-    private void syncCustomSizeInputsSilently() {
-        if (customWidthInput == null || customHeightInput == null) return;
-        try {
-            float cw = Float.parseFloat(customWidthInput.getText().toString().trim().replace(',', '.'));
-            float ch = Float.parseFloat(customHeightInput.getText().toString().trim().replace(',', '.'));
-            if (cw > 0f && ch > 0f && cw <= 500f && ch <= 500f) {
-                PaperSize match = PaperSize.matchPreset(PaperSize.cmToPt(cw), PaperSize.cmToPt(ch));
-                globalTargetSize = (match != null && Math.abs(match.widthCm - cw) < 0.05f && Math.abs(match.heightCm - ch) < 0.05f)
-                        ? PageSizeSpec.ofPreset(match)
-                        : PageSizeSpec.ofCustomCm(cw, ch);
-                updatePresetButtonStyles();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void applyCustomGlobalSize() {
-        try {
-            float cw = Float.parseFloat(customWidthInput.getText().toString().trim().replace(',', '.'));
-            float ch = Float.parseFloat(customHeightInput.getText().toString().trim().replace(',', '.'));
-            if (cw <= 0f || ch <= 0f || cw > 500f || ch > 500f) {
-                setStatus(getString(R.string.size_invalid_cm));
-                return;
-            }
-            PaperSize match = PaperSize.matchPreset(PaperSize.cmToPt(cw), PaperSize.cmToPt(ch));
-            globalTargetSize = (match != null && Math.abs(match.widthCm - cw) < 0.05f && Math.abs(match.heightCm - ch) < 0.05f)
-                    ? PageSizeSpec.ofPreset(match)
-                    : PageSizeSpec.ofCustomCm(cw, ch);
-            updatePresetButtonStyles();
-            updateSizeSummary();
-            setStatus(getString(R.string.status_ready));
-        } catch (Exception e) {
-            setStatus(getString(R.string.size_invalid_cm));
-        }
-    }
-
-    private LinearLayout buildOcrAccordionBody() {
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(0, ThemeHelper.dp(this, 8), 0, 0);
-
-        ocrRadioGroup = new RadioGroup(this);
-        ocrRadioGroup.setOrientation(RadioGroup.VERTICAL);
-        addRadio(ocrRadioGroup, OCR_ID_KEEP, getString(R.string.ocr_keep_per_page), true);
-        addRadio(ocrRadioGroup, OCR_ID_RE_ALL, getString(R.string.ocr_re_ocr_all), false);
-        addRadio(ocrRadioGroup, OCR_ID_REMOVE_ALL, getString(R.string.ocr_remove_all), false);
-        body.addView(ocrRadioGroup);
-
-        LinearLayout langRow = new LinearLayout(this);
-        langRow.setOrientation(LinearLayout.HORIZONTAL);
-        langRow.setGravity(Gravity.CENTER_VERTICAL);
-        langRow.setPadding(ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 6), 0, 0);
-        langRow.addView(UiKit.makeText(this, getString(R.string.ocr_lang_label) + ": ", 13f, true));
-        ocrLangSpinner = new Spinner(this);
-        ArrayAdapter<String> langAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, OCR_LANG_LABELS);
-        ocrLangSpinner.setAdapter(langAdapter);
-        langRow.addView(ocrLangSpinner);
-        body.addView(langRow);
-
-        skipDigitalCheck = new CheckBox(this);
-        skipDigitalCheck.setText(R.string.ocr_skip_digital);
-        skipDigitalCheck.setChecked(true);
-        skipDigitalCheck.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
-        skipDigitalCheck.setOnCheckedChangeListener((btn, checked) -> {
-            updateOcrSummary();
-            updateExportSummary();
-        });
-        body.addView(skipDigitalCheck);
-
-        TextView digitalNote = UiKit.makeText(this, getString(R.string.ocr_digital_note), 11f, true);
-        digitalNote.setPadding(ThemeHelper.dp(this, 4), ThemeHelper.dp(this, 2), 0, 0);
-        body.addView(digitalNote);
-
-        ocrRadioGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            updateOcrSummary();
-            updateExportSummary();
-        });
-        return body;
+        refreshAllSummaries();
     }
 
     private static final class AccordionRefs {
@@ -630,235 +473,53 @@ public class MainActivity extends Activity {
         return new AccordionRefs(card, titleTv, summaryTv);
     }
 
-    private void addRadio(RadioGroup group, int id, String label, boolean checked) {
-        RadioButton rb = new RadioButton(this);
-        rb.setId(id);
-        rb.setText(label);
-        rb.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
-        rb.setMinHeight(ThemeHelper.dp(this, 40));
-        rb.setChecked(checked);
-        group.addView(rb);
-    }
-
-    private void rebuildFormatOptions(int scopeId) {
-        if (formatRadioGroup == null) return;
-        formatRadioGroup.removeAllViews();
-        if (scopeId == SCOPE_PER_PAGE) {
-            addRadio(formatRadioGroup, FMT_PDF, getString(R.string.format_pdf), true);
-            addRadio(formatRadioGroup, FMT_JPG, getString(R.string.format_jpg), false);
-            addRadio(formatRadioGroup, FMT_PNG, getString(R.string.format_png), false);
-            addRadio(formatRadioGroup, FMT_TXT, getString(R.string.format_txt), false);
-        } else {
-            addRadio(formatRadioGroup, FMT_PDF, getString(R.string.format_pdf), true);
-            addRadio(formatRadioGroup, FMT_TIFF, getString(R.string.format_tiff_g4), false);
-            addRadio(formatRadioGroup, FMT_TXT, getString(R.string.format_txt), false);
-        }
-    }
-
-    private PageSizeSpec getSelectedOverrideSize() {
-        if (sizeRadioGroup == null || sizeRadioGroup.getCheckedRadioButtonId() != SIZE_ID_RESIZE) {
-            return null;
-        }
-        syncCustomSizeInputsSilently();
-        return globalTargetSize;
-    }
-
-    private FilterMode getSelectedOverrideMode() {
-        int id = modeRadioGroup.getCheckedRadioButtonId();
-        if (id == MODE_ID_ORIGINAL) return FilterMode.ORIGINAL;
-        if (id == MODE_ID_MAGIC) return FilterMode.MAGIC_COLOR;
-        if (id == MODE_ID_BW) return FilterMode.BW_ADAPTIVE;
-        if (id == MODE_ID_FAX) return FilterMode.FAX_300DPI_G4;
-        return null;
-    }
-
-    private OcrAction getSelectedOverrideOcr() {
-        if (ocrRadioGroup == null) return null;
-        int id = ocrRadioGroup.getCheckedRadioButtonId();
-        if (id == OCR_ID_RE_ALL) return OcrAction.RE_OCR;
-        if (id == OCR_ID_REMOVE_ALL) return OcrAction.REMOVE_OCR;
-        return null;
-    }
-
-    private ExportFormat getSelectedExportFormat() {
-        int scope = scopeRadioGroup.getCheckedRadioButtonId();
-        int fmt = formatRadioGroup.getCheckedRadioButtonId();
-        if (scope == SCOPE_PER_FILE) {
-            if (fmt == FMT_TIFF) return ExportFormat.TIFF_PER_FILE;
-            if (fmt == FMT_TXT) return ExportFormat.TXT_PER_FILE;
-            return ExportFormat.PDF_PER_FILE;
-        }
-        if (scope == SCOPE_PER_PAGE) {
-            if (fmt == FMT_JPG) return ExportFormat.JPG_FOLDER;
-            if (fmt == FMT_PNG) return ExportFormat.PNG_FOLDER;
-            if (fmt == FMT_TXT) return ExportFormat.TXT_PER_PAGE;
-            return ExportFormat.PDF_PER_PAGE;
-        }
-        if (fmt == FMT_TIFF) return ExportFormat.TIFF_MULTIPAGE_G4;
-        if (fmt == FMT_TXT) return ExportFormat.TXT_SINGLE;
-        return ExportFormat.PDF_SINGLE;
-    }
-
-    private void triggerSelectedExport() {
-        ExportFormat fmt = getSelectedExportFormat();
-        if (fmt == ExportFormat.PDF_SINGLE) {
-            launchSaveFile(REQ_SAVE_PDF, "application/pdf", "vezir_evrak.pdf");
-        } else if (fmt == ExportFormat.TIFF_MULTIPAGE_G4) {
-            launchSaveFile(REQ_SAVE_TIFF, "image/tiff", "vezir_evrak_300dpi_g4.tif");
-        } else if (fmt == ExportFormat.TXT_SINGLE) {
-            launchSaveFile(REQ_SAVE_TXT, "text/plain", "vezir_evrak.txt");
-        } else {
-            launchSaveFolder(fmt);
-        }
-    }
-
-    private String getSelectedOcrLang() {
-        if (ocrLangSpinner == null) return "tur+eng";
-        int idx = ocrLangSpinner.getSelectedItemPosition();
-        if (idx >= 0 && idx < OCR_LANG_CODES.length) {
-            return OCR_LANG_CODES[idx];
-        }
-        return "tur+eng";
+    private void showPresetsDialog() {
+        if (ExportRunner.get().isExporting()) return;
+        final String[] items = new String[]{
+                getString(R.string.preset_official_fax),
+                getString(R.string.preset_vector_merge),
+                getString(R.string.preset_batch_tiff)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.preset_title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        AppPrefs.setModuleEnabled(this, StudioModule.PAGE_RESIZE, true);
+                        sizeController.applyPreset(PaperSize.A4);
+                        filterController.checkMode(FilterAccordionController.MODE_ID_FAX);
+                        ocrController.checkOcrAction(OcrAccordionController.OCR_ID_RE_ALL);
+                        exportController.applyPreset(
+                                ExportAccordionController.SCOPE_SINGLE,
+                                ExportAccordionController.FMT_PDF, 300);
+                    } else if (which == 1) {
+                        sizeController.setKeepOriginal();
+                        filterController.checkMode(FilterAccordionController.MODE_ID_ORIGINAL);
+                        ocrController.checkOcrAction(OcrAccordionController.OCR_ID_KEEP);
+                        exportController.applyPreset(
+                                ExportAccordionController.SCOPE_SINGLE,
+                                ExportAccordionController.FMT_PDF, 300);
+                    } else {
+                        AppPrefs.setModuleEnabled(this, StudioModule.PAGE_RESIZE, true);
+                        sizeController.applyPreset(PaperSize.A4);
+                        filterController.checkMode(FilterAccordionController.MODE_ID_FAX);
+                        ocrController.checkOcrAction(OcrAccordionController.OCR_ID_KEEP);
+                        exportController.applyPreset(
+                                ExportAccordionController.SCOPE_PER_FILE,
+                                ExportAccordionController.FMT_TIFF, 300);
+                    }
+                    applyModuleVisibility();
+                    setStatus(items[which]);
+                })
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
     }
 
     private void refreshAllSummaries() {
         renderFileList();
-        updateSizeSummary();
-        updateFilterSummary();
-        updateOcrSummary();
-        updateExportSummary();
-    }
-
-    private void updateSizeSummary() {
-        if (sizeHeaderSummary == null) return;
-        PageSizeSpec override = getSelectedOverrideSize();
-        if (override != null) {
-            sizeHeaderSummary.setText(getString(R.string.size_summary_all, override.getShortLabel()));
-            return;
-        }
-        int resized = 0;
-        for (PageItem p : StudioSession.get().getPages()) {
-            if (p.targetSize != null) resized++;
-        }
-        if (resized > 0) {
-            sizeHeaderSummary.setText(getString(R.string.size_summary_keep_custom, resized));
-        } else {
-            sizeHeaderSummary.setText(getString(R.string.size_summary_keep));
-        }
-    }
-
-    private void updateFilterSummary() {
-        if (filtersHeaderSummary == null) return;
-        FilterMode override = getSelectedOverrideMode();
-        if (override == null) {
-            int customCount = 0;
-            for (PageItem p : StudioSession.get().getPages()) {
-                if (p.filterMode != FilterMode.ORIGINAL || p.isEditedRaster()) {
-                    customCount++;
-                }
-            }
-            if (customCount > 0) {
-                filtersHeaderSummary.setText(getString(R.string.summary_mixed_pages, customCount));
-            } else {
-                filtersHeaderSummary.setText(getString(R.string.summary_keep_per_page));
-            }
-        } else {
-            String label;
-            if (override == FilterMode.ORIGINAL) label = getString(R.string.mode_original);
-            else if (override == FilterMode.MAGIC_COLOR) label = getString(R.string.mode_magic);
-            else if (override == FilterMode.BW_ADAPTIVE) label = getString(R.string.mode_bw);
-            else label = getString(R.string.mode_fax_300);
-            filtersHeaderSummary.setText(getString(R.string.summary_all_mode, label));
-        }
-    }
-
-    private void updateOcrSummary() {
-        if (ocrHeaderSummary == null) return;
-        OcrAction override = getSelectedOverrideOcr();
-        if (override == OcrAction.RE_OCR) {
-            ocrHeaderSummary.setText(getString(R.string.ocr_summary_re_all));
-            return;
-        }
-        if (override == OcrAction.REMOVE_OCR) {
-            ocrHeaderSummary.setText(getString(R.string.ocr_summary_remove_all));
-            return;
-        }
-        int withText = 0;
-        int pending = 0;
-        List<PageItem> pages = StudioSession.get().getPages();
-        if (!pages.isEmpty()) {
-            for (PageItem p : pages) {
-                if (p.textLayerKind != TextLayerKind.NONE) withText++;
-                if (p.ocrAction != OcrAction.KEEP
-                        || (p.geometryModified && p.textLayerKind != TextLayerKind.NONE)) {
-                    pending++;
-                }
-            }
-        } else {
-            for (SourceFile sf : StudioSession.get().getFiles()) {
-                withText += sf.textLayerPages.size();
-            }
-        }
-        if (pending > 0) {
-            ocrHeaderSummary.setText(getString(R.string.ocr_summary_keep_pending, pending));
-        } else {
-            ocrHeaderSummary.setText(getString(R.string.ocr_summary_keep, withText));
-        }
-    }
-
-    private void updateExportSummary() {
-        if (exportHeaderSummary == null || exportActionBtn == null || exportInfoNote == null) return;
-        int fileCount = StudioSession.get().countNonEmptyFiles();
-        int pageCount = countEffectivePages();
-        int scope = scopeRadioGroup.getCheckedRadioButtonId();
-        int fmt = formatRadioGroup.getCheckedRadioButtonId();
-
-        String fmtLabel;
-        if (fmt == FMT_TIFF) fmtLabel = getString(R.string.format_tiff_g4);
-        else if (fmt == FMT_JPG) fmtLabel = getString(R.string.format_jpg);
-        else if (fmt == FMT_PNG) fmtLabel = getString(R.string.format_png);
-        else if (fmt == FMT_TXT) fmtLabel = getString(R.string.format_txt);
-        else fmtLabel = getString(R.string.format_pdf);
-
-        String btnText;
-        String summary;
-        if (scope == SCOPE_PER_FILE) {
-            btnText = getString(R.string.export_btn_batch, fileCount, fmtLabel);
-            summary = getString(R.string.export_scope_per_file) + " • " + fmtLabel;
-        } else if (scope == SCOPE_PER_PAGE) {
-            btnText = getString(R.string.export_btn_split, pageCount, fmtLabel);
-            summary = getString(R.string.export_scope_per_page) + " • " + fmtLabel;
-        } else {
-            btnText = getString(R.string.export_btn_single, fmtLabel);
-            summary = getString(R.string.export_scope_single) + " • " + fmtLabel;
-        }
-        exportHeaderSummary.setText(summary);
-        exportActionBtn.setText(btnText);
-
-        // Baglamsal bilgi notu
-        if (fmt == FMT_TIFF) {
-            exportInfoNote.setText(R.string.export_note_tiff);
-            exportInfoNote.setVisibility(View.VISIBLE);
-        } else if (fmt == FMT_TXT) {
-            exportInfoNote.setText(R.string.export_note_txt);
-            exportInfoNote.setVisibility(View.VISIBLE);
-        } else if ((fmt == FMT_JPG || fmt == FMT_PNG) && hasAnyPendingOcr()) {
-            exportInfoNote.setText(R.string.export_note_image_ocr);
-            exportInfoNote.setVisibility(View.VISIBLE);
-        } else {
-            exportInfoNote.setVisibility(View.GONE);
-        }
-    }
-
-    private boolean hasAnyPendingOcr() {
-        if (getSelectedOverrideOcr() == OcrAction.RE_OCR) return true;
-        for (PageItem p : StudioSession.get().getPages()) {
-            if (p.ocrAction == OcrAction.RE_OCR
-                    || (p.geometryModified && p.textLayerKind != TextLayerKind.NONE)) {
-                return true;
-            }
-        }
-        return false;
+        if (sizeController != null) sizeController.updateSummary();
+        if (filterController != null) filterController.updateSummary();
+        if (ocrController != null) ocrController.updateSummary();
+        if (exportController != null) exportController.updateSummary();
     }
 
     private int countEffectivePages() {
@@ -871,12 +532,21 @@ public class MainActivity extends Activity {
         return total;
     }
 
-    private void showSettingsDialog() {
-        SettingsDialogs.showSettings(this, this::setStatus);
+    private void triggerSelectedExport() {
+        ExportFormat fmt = exportController.getSelectedExportFormat();
+        if (fmt == ExportFormat.PDF_SINGLE) {
+            launchSaveFile(REQ_SAVE_PDF, "application/pdf", "vezir_evrak.pdf");
+        } else if (fmt == ExportFormat.TIFF_MULTIPAGE_G4) {
+            launchSaveFile(REQ_SAVE_TIFF, "image/tiff", "vezir_evrak_g4.tif");
+        } else if (fmt == ExportFormat.TXT_SINGLE) {
+            launchSaveFile(REQ_SAVE_TXT, "text/plain", "vezir_evrak.txt");
+        } else {
+            launchSaveFolder(fmt);
+        }
     }
 
     private void openDocumentPicker() {
-        if (isExporting) return;
+        if (ExportRunner.get().isExporting()) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -887,7 +557,7 @@ public class MainActivity extends Activity {
     }
 
     private void openCamera() {
-        if (isExporting) return;
+        if (ExportRunner.get().isExporting()) return;
         Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         if (intent.resolveActivity(getPackageManager()) == null) {
             setStatus(getString(R.string.status_camera_unavailable));
@@ -905,18 +575,21 @@ public class MainActivity extends Activity {
         startActivityForResult(intent, REQ_CAMERA);
     }
 
-    private void launchSaveFile(int reqCode, String mime, String suggestedName) {
-        if (isExporting) {
-            return;
-        }
+    private boolean canStartExport() {
+        if (ExportRunner.get().isExporting()) return false;
         if (StudioSession.get().getFiles().isEmpty()) {
             setStatus(getString(R.string.status_no_files));
-            return;
+            return false;
         }
         if (StudioSession.get().hasAnalyzingFiles()) {
             setStatus(getString(R.string.status_analyzing));
-            return;
+            return false;
         }
+        return true;
+    }
+
+    private void launchSaveFile(int reqCode, String mime, String suggestedName) {
+        if (!canStartExport()) return;
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mime);
@@ -925,24 +598,13 @@ public class MainActivity extends Activity {
     }
 
     private void launchSaveFolder(ExportFormat fmt) {
-        if (isExporting) {
-            return;
-        }
-        if (StudioSession.get().getFiles().isEmpty()) {
-            setStatus(getString(R.string.status_no_files));
-            return;
-        }
-        if (StudioSession.get().hasAnalyzingFiles()) {
-            setStatus(getString(R.string.status_analyzing));
-            return;
-        }
+        if (!canStartExport()) return;
         pendingFolderFormat = fmt;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        startActivityForResult(intent, REQ_SAVE_FOLDER);
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_SAVE_FOLDER);
     }
 
     private void handleIncomingIntent(Intent intent) {
-        if (intent == null || isExporting) return;
+        if (intent == null || ExportRunner.get().isExporting()) return;
         String action = intent.getAction();
         if (Intent.ACTION_SEND.equals(action)) {
             Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -965,19 +627,19 @@ public class MainActivity extends Activity {
             if (clip != null) {
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     Uri u = clip.getItemAt(i).getUri();
-                    tryPersistPermission(u);
+                    ImportService.tryPersistPermission(this, u);
                     addUri(u);
                 }
             } else if (data.getData() != null) {
                 Uri u = data.getData();
-                tryPersistPermission(u);
+                ImportService.tryPersistPermission(this, u);
                 addUri(u);
             }
         } else if (requestCode == REQ_CAMERA && pendingCameraFile != null && pendingCameraFile.exists()) {
             Uri uri = Uri.fromFile(pendingCameraFile);
             final SourceFile sf = StudioSession.get().addFile(uri.toString(), pendingCameraFile.getName(),
                     pendingCameraFile.length(), false, false);
-            probeImageSourceSize(sf, uri);
+            ImportService.probeImageSourceSize(this, sf, uri);
             StudioSession.get().ensurePagesBuilt();
             refreshAllSummaries();
         } else if (requestCode == REQ_SAVE_PDF && data != null && data.getData() != null) {
@@ -989,14 +651,6 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_SAVE_FOLDER && data != null && data.getData() != null && pendingFolderFormat != null) {
             runExport(pendingFolderFormat, data.getData(), true);
         }
-    }
-
-    private void tryPersistPermission(Uri uri) {
-        ImportService.tryPersistPermission(this, uri);
-    }
-
-    private void probeImageSourceSize(SourceFile sf, Uri uri) {
-        ImportService.probeImageSourceSize(this, sf, uri);
     }
 
     private void addUri(Uri uri) {
@@ -1011,8 +665,11 @@ public class MainActivity extends Activity {
         sf.status = SourceFile.Status.ANALYZING;
         refreshAllSummaries();
         setStatus(getString(R.string.status_analyzing));
+        runImportAnalysis(sf, isPdf, isTiff);
+    }
 
-        executor.execute(() -> {
+    private void runImportAnalysis(final SourceFile sf, final boolean isPdf, final boolean isTiff) {
+        importExecutor.execute(() -> {
             try {
                 ImportService.analyzeImportedFile(MainActivity.this, sf, isPdf, isTiff);
             } catch (Exception e) {
@@ -1023,9 +680,14 @@ public class MainActivity extends Activity {
             mainHandler.post(() -> {
                 if (sf.status == SourceFile.Status.READY) {
                     StudioSession.get().ensurePagesBuilt();
+                    if (isPdf && !sf.textAnalysisComplete) {
+                        scheduleBackgroundTextScan(sf);
+                    }
                 }
                 refreshAllSummaries();
-                if (sf.status == SourceFile.Status.ERROR) {
+                if (sf.passwordRequired) {
+                    promptPdfPassword(sf);
+                } else if (sf.status == SourceFile.Status.ERROR) {
                     setStatus(getString(R.string.status_error, sf.errorMessage));
                 } else if (StudioSession.get().hasAnalyzingFiles()) {
                     setStatus(getString(R.string.status_analyzing));
@@ -1036,27 +698,81 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void runExport(final ExportFormat format, final Uri targetUri, final boolean isFolder) {
-        if (isExporting) {
-            return;
-        }
-        if (StudioSession.get().hasAnalyzingFiles()) {
+    private void scheduleBackgroundTextScan(final SourceFile sf) {
+        textScanExecutor.execute(() -> {
+            PdfRenderEngine.analyzeRemainingTextLayers(getApplicationContext(), sf);
+            if (sf.textAnalysisComplete) {
+                StudioSession.get().syncTextLayersFromSource(sf);
+                mainHandler.post(this::refreshAllSummaries);
+            }
+        });
+    }
+
+    private void promptPdfPassword(final SourceFile sf) {
+        showPasswordDialog(sf.displayName, sf.displayName, pwd -> {
+            sf.pdfPassword = pwd;
+            sf.passwordRequired = false;
+            sf.status = SourceFile.Status.ANALYZING;
+            refreshAllSummaries();
             setStatus(getString(R.string.status_analyzing));
+            runImportAnalysis(sf, true, false);
+        });
+    }
+
+    private void promptExportPassword(final String sourceFileId, final String displayName) {
+        final SourceFile sf = StudioSession.get().findFileById(sourceFileId);
+        if (sf == null) {
+            setStatus(getString(R.string.status_export_error, displayName));
             return;
         }
+        showPasswordDialog(getString(R.string.export_password_retry_msg, displayName), displayName, pwd -> {
+            sf.pdfPassword = pwd;
+            sf.passwordRequired = false;
+            if (exportProgressBar != null) exportProgressBar.setProgress(0);
+            if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
+            ExportRunner.get().retryLastExport(MainActivity.this);
+        });
+    }
+
+    private interface PasswordCallback {
+        void onSubmit(String password);
+    }
+
+    private void showPasswordDialog(String message, String fallbackName, PasswordCallback cb) {
+        final EditText input = new EditText(this);
+        input.setHint(R.string.pdf_password_hint);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        int pad = ThemeHelper.dp(this, 16);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.pdf_password_prompt_title)
+                .setMessage(message != null ? message : fallbackName)
+                .setView(box)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_apply, (d, w) -> cb.onSubmit(input.getText().toString()))
+                .show();
+    }
+
+    private void runExport(final ExportFormat format, final Uri targetUri, final boolean isFolder) {
+        if (!canStartExport()) return;
         StudioSession.get().ensurePagesBuilt();
         final List<PageItem> pages = StudioSession.get().getPages();
         if (pages.isEmpty()) {
             setStatus(getString(R.string.status_no_files));
             return;
         }
-        final ExportOrchestrator.ExportOptions opts = new ExportOrchestrator.ExportOptions(
-                getSelectedOverrideMode(),
-                getSelectedOverrideSize(),
-                getSelectedOverrideOcr(),
-                skipDigitalCheck == null || skipDigitalCheck.isChecked(),
-                getSelectedOcrLang()
-        );
+        final ExportOptions opts = exportController.buildExportOptions(
+                format,
+                filterController.getSelectedOverrideMode(),
+                sizeController.getSelectedOverrideSize(),
+                ocrController.getSelectedOverrideOcr(),
+                ocrController.isSkipDigitalChecked(),
+                ocrController.getSelectedOcrLang(),
+                new AtomicBoolean(false));
 
         boolean needsOcrLang = false;
         boolean supportsText = (format == ExportFormat.PDF_SINGLE
@@ -1067,7 +783,9 @@ public class MainActivity extends Activity {
                 || format == ExportFormat.TXT_PER_PAGE);
         if (supportsText) {
             for (PageItem p : pages) {
-                OcrAction act = ExportOrchestrator.resolveEffectiveOcr(p, opts);
+                OcrAction act = OcrPolicy.resolveEffectiveOcr(
+                        p.textLayerKind, p.ocrAction, opts.overrideOcr,
+                        opts.skipDigitalTextOnOcr, p.geometryModified);
                 if (act == OcrAction.RE_OCR) {
                     needsOcrLang = true;
                     break;
@@ -1092,7 +810,7 @@ public class MainActivity extends Activity {
                         .setNegativeButton(R.string.btn_cancel, null)
                         .setPositiveButton(R.string.btn_download, (d, w) -> {
                             setStatus(getString(R.string.status_downloading_lang, langToDownload));
-                            executor.execute(() -> {
+                            importExecutor.execute(() -> {
                                 try {
                                     TessdataManager.downloadLanguage(MainActivity.this, langToDownload);
                                     mainHandler.post(() -> runExport(format, targetUri, isFolder));
@@ -1107,27 +825,41 @@ public class MainActivity extends Activity {
             }
         }
 
-        isExporting = true;
-        executor.execute(() -> {
-            try {
-                ExportOrchestrator.ProgressListener listener = (cur, total, isOcr) ->
-                        mainHandler.post(() -> setStatus(getString(
-                                isOcr ? R.string.status_ocr_progress : R.string.status_exporting,
-                                cur, total)));
-                if (isFolder) {
-                    ExportOrchestrator.exportToFolder(MainActivity.this, pages, format, opts, targetUri, listener);
-                } else {
-                    ExportOrchestrator.exportSingleTarget(MainActivity.this, pages, format, opts, targetUri, listener);
-                }
-                mainHandler.post(() -> setStatus(getString(R.string.status_export_done)));
-            } catch (Exception e) {
-                String modeTag = opts.overrideFilter != null ? opts.overrideFilter.name() : "PER_PAGE";
-                ErrorLogStore.record(MainActivity.this, "EXPORT_" + format.name() + " [" + modeTag + "]", e);
-                mainHandler.post(() -> setStatus(getString(R.string.status_export_error, ErrorLogStore.formatShortError(e))));
-            } finally {
-                mainHandler.post(() -> isExporting = false);
-            }
-        });
+        if (exportProgressBar != null) exportProgressBar.setProgress(0);
+        if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
+        ExportRunner.get().startExport(this, pages, format, opts, targetUri, isFolder);
+    }
+
+    private void showExportDoneDialog(final Uri fileUri, final ExportFormat format) {
+        final String mime = (format == ExportFormat.TIFF_MULTIPAGE_G4)
+                ? "image/tiff"
+                : (format == ExportFormat.TXT_SINGLE ? "text/plain" : "application/pdf");
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.export_done_title)
+                .setMessage(R.string.status_export_done)
+                .setPositiveButton(R.string.btn_open_file, (d, w) -> {
+                    Intent view = new Intent(Intent.ACTION_VIEW);
+                    view.setDataAndType(fileUri, mime);
+                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        startActivity(view);
+                    } catch (Exception e) {
+                        setStatus(getString(R.string.status_no_app_to_open));
+                    }
+                })
+                .setNeutralButton(R.string.btn_share_file, (d, w) -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType(mime);
+                    share.putExtra(Intent.EXTRA_STREAM, fileUri);
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        startActivity(Intent.createChooser(share, getString(R.string.btn_share_file)));
+                    } catch (Exception e) {
+                        setStatus(getString(R.string.status_no_app_to_open));
+                    }
+                })
+                .setNegativeButton(R.string.btn_close, null)
+                .show();
     }
 
     private void renderFileList() {
@@ -1135,7 +867,7 @@ public class MainActivity extends Activity {
                 new FileListRenderer.Actions() {
                     @Override
                     public boolean isExporting() {
-                        return isExporting;
+                        return ExportRunner.get().isExporting();
                     }
 
                     @Override

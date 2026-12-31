@@ -2,9 +2,10 @@ package com.vezir.docstudio.data;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import com.vezir.docstudio.model.StudioModule;
 
 /**
- * Uygulama tercihleri (tema, varsayilan DPI/filtre vb.).
+ * Uygulama tercihleri (tema, son OCR dili, dijital metin koruma, son filtre/kapsam/format).
  */
 public final class AppPrefs {
 
@@ -14,6 +15,15 @@ public final class AppPrefs {
 
     private static final String PREFS_NAME = "vezir_docstudio_prefs";
     private static final String KEY_THEME = "theme_mode";
+    private static final String KEY_OCR_LANG_INDEX = "ocr_lang_index";
+    private static final String KEY_SKIP_DIGITAL = "skip_digital_ocr";
+    private static final String KEY_LAST_FILTER = "last_filter_id";
+    private static final String KEY_LAST_SCOPE = "last_scope_id";
+    private static final String KEY_LAST_FORMAT = "last_format_id";
+    private static final String KEY_EXPORT_DPI = "export_dpi";
+    private static final String KEY_ADD_PAGE_NUMBERS = "add_page_numbers";
+    private static final String KEY_ADD_DATE_PREFIX = "add_date_prefix";
+    private static final String KEY_NUP_MODE = "export_nup_mode";
 
     private AppPrefs() {
     }
@@ -28,5 +38,95 @@ public final class AppPrefs {
 
     public static void setThemeMode(Context ctx, int mode) {
         prefs(ctx).edit().putInt(KEY_THEME, mode).apply();
+    }
+
+    public static int getOcrLangIndex(Context ctx) {
+        return prefs(ctx).getInt(KEY_OCR_LANG_INDEX, 0);
+    }
+
+    public static void setOcrLangIndex(Context ctx, int idx) {
+        prefs(ctx).edit().putInt(KEY_OCR_LANG_INDEX, idx).apply();
+    }
+
+    public static boolean getSkipDigitalOcr(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_SKIP_DIGITAL, true);
+    }
+
+    public static void setSkipDigitalOcr(Context ctx, boolean value) {
+        prefs(ctx).edit().putBoolean(KEY_SKIP_DIGITAL, value).apply();
+    }
+
+    public static int getLastFilterId(Context ctx, int defId) {
+        return prefs(ctx).getInt(KEY_LAST_FILTER, defId);
+    }
+
+    public static void setLastFilterId(Context ctx, int id) {
+        prefs(ctx).edit().putInt(KEY_LAST_FILTER, id).apply();
+    }
+
+    public static int getLastScopeId(Context ctx, int defId) {
+        return prefs(ctx).getInt(KEY_LAST_SCOPE, defId);
+    }
+
+    public static void setLastScopeId(Context ctx, int id) {
+        prefs(ctx).edit().putInt(KEY_LAST_SCOPE, id).apply();
+    }
+
+    public static int getLastFormatId(Context ctx, int defId) {
+        return prefs(ctx).getInt(KEY_LAST_FORMAT, defId);
+    }
+
+    public static void setLastFormatId(Context ctx, int id) {
+        prefs(ctx).edit().putInt(KEY_LAST_FORMAT, id).apply();
+    }
+
+    public static int getExportDpi(Context ctx) {
+        return prefs(ctx).getInt(KEY_EXPORT_DPI, 300);
+    }
+
+    public static void setExportDpi(Context ctx, int dpi) {
+        prefs(ctx).edit().putInt(KEY_EXPORT_DPI, dpi).apply();
+    }
+
+    public static boolean getAddPageNumbers(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_ADD_PAGE_NUMBERS, false);
+    }
+
+    public static void setAddPageNumbers(Context ctx, boolean value) {
+        prefs(ctx).edit().putBoolean(KEY_ADD_PAGE_NUMBERS, value).apply();
+    }
+
+    public static boolean getAddDatePrefix(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_ADD_DATE_PREFIX, false);
+    }
+
+    public static void setAddDatePrefix(Context ctx, boolean value) {
+        prefs(ctx).edit().putBoolean(KEY_ADD_DATE_PREFIX, value).apply();
+    }
+
+    public static int getNupMode(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_NUP_MODE, 1);
+        return (v == 2 || v == 4) ? v : 1;
+    }
+
+    public static void setNupMode(Context ctx, int nup) {
+        int safe = (nup == 2 || nup == 4) ? nup : 1;
+        prefs(ctx).edit().putInt(KEY_NUP_MODE, safe).apply();
+    }
+
+    public static boolean isModuleEnabled(Context ctx, StudioModule module) {
+        return prefs(ctx).getBoolean(module.prefKey, module.defaultEnabled);
+    }
+
+    public static void setModuleEnabled(Context ctx, StudioModule module, boolean enabled) {
+        prefs(ctx).edit().putBoolean(module.prefKey, enabled).apply();
+    }
+
+    public static void setAllModules(Context ctx, boolean enabled) {
+        SharedPreferences.Editor ed = prefs(ctx).edit();
+        for (StudioModule m : StudioModule.values()) {
+            ed.putBoolean(m.prefKey, enabled);
+        }
+        ed.apply();
     }
 }

@@ -2,6 +2,7 @@ package com.vezir.docstudio.data;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
 import com.vezir.docstudio.engine.BitmapFilterUtils;
 import com.vezir.docstudio.engine.PdfRenderEngine;
@@ -127,6 +128,141 @@ public final class StudioSession {
         pages.clear();
     }
 
+    public synchronized void restoreState(List<SourceFile> restoredFiles, List<PageItem> restoredPages) {
+        files.clear();
+        pages.clear();
+        files.addAll(restoredFiles);
+        pages.addAll(restoredPages);
+        for (SourceFile sf : files) {
+            int n = parseNumericSuffix(sf.id);
+            if (n > fileCounter) fileCounter = n;
+        }
+        for (PageItem p : pages) {
+            int n = parseNumericSuffix(p.id);
+            if (n > pageCounter) pageCounter = n;
+        }
+    }
+
+    private static int parseNumericSuffix(String id) {
+        if (id == null) return 0;
+        int idx = id.lastIndexOf('_');
+        if (idx < 0 || idx + 1 >= id.length()) return 0;
+        try {
+            return Integer.parseInt(id.substring(idx + 1));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    public synchronized void syncTextLayersFromSource(SourceFile sf) {
+        if (sf == null) return;
+        for (PageItem p : pages) {
+            if (sf.id.equals(p.sourceFileId)) {
+                p.textLayerKind = sf.getPageTextKind(p.pageIndex1Based - 1);
+            }
+        }
+    }
+
+    public synchronized void movePage(int index, int delta) {
+        int target = index + delta;
+        if (index < 0 || index >= pages.size() || target < 0 || target >= pages.size()) return;
+        Collections.swap(pages, index, target);
+    }
+
+    public synchronized int duplicateSelectedPages(Context ctx) {
+        if (pages.isEmpty()) return 0;
+        List<PageItem> result = new ArrayList<>(pages.size() * 2);
+        int duplicated = 0;
+        for (PageItem p : pages) {
+            result.add(p);
+            if (!p.selected) continue;
+            PageItem copy = new PageItem("p_" + (++pageCounter), p.sourceFileId, p.pageIndex1Based);
+            copy.rotationDegrees = p.rotationDegrees;
+            copy.bakedRotationDegrees = p.bakedRotationDegrees;
+            copy.filterMode = p.filterMode;
+            copy.selected = false;
+            copy.sourceWidthPt = p.sourceWidthPt;
+            copy.sourceHeightPt = p.sourceHeightPt;
+            copy.targetSize = p.targetSize;
+            copy.textLayerKind = p.textLayerKind;
+            copy.ocrAction = p.ocrAction;
+            copy.geometryModified = p.geometryModified;
+            if (p.isEditedRaster() && ctx != null) {
+                File src = new File(p.editedImagePath);
+                if (src.exists()) {
+                    File dstDir = new File(ctx.getCacheDir(), "edited_pages");
+                    if (!dstDir.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        dstDir.mkdirs();
+                    }
+                    File dst = new File(dstDir, "dup_" + System.currentTimeMillis() + "_" + pageCounter + ".png");
+                    try (java.io.FileInputStream fis = new java.io.FileInputStream(src);
+                         FileOutputStream fos = new FileOutputStream(dst)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = fis.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                        }
+                        copy.editedImagePath = dst.getAbsolutePath();
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+            result.add(copy);
+            duplicated++;
+        }
+        pages.clear();
+        pages.addAll(result);
+        return duplicated;
+    }
+
+    public synchronized boolean insertBlankSeparatorPage(Context ctx) {
+        if (ctx == null) return false;
+        File dir = new File(ctx.getCacheDir(), "imports");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        long ts = System.currentTimeMillis();
+        File blankFile = new File(dir, "blank_" + ts + "_" + (fileCounter + 1) + ".png");
+        Bitmap bmp = Bitmap.createBitmap(210, 297, Bitmap.Config.ARGB_8888);
+        try {
+            bmp.eraseColor(Color.WHITE);
+            try (FileOutputStream fos = new FileOutputStream(blankFile)) {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, fos);
+            }
+        } catch (IOException e) {
+            return false;
+        } finally {
+            bmp.recycle();
+        }
+
+        String fileId = "f_" + (++fileCounter);
+        SourceFile sf = new SourceFile(fileId, Uri.fromFile(blankFile).toString(),
+                blankFile.getName(), blankFile.length(), false, false);
+        sf.pageCount = 1;
+        sf.pageSizesPt.add(new float[]{com.vezir.docstudio.model.PaperSize.A4.widthPt(),
+                com.vezir.docstudio.model.PaperSize.A4.heightPt()});
+        sf.pageTextKinds.add(com.vezir.docstudio.model.TextLayerKind.NONE);
+        sf.status = SourceFile.Status.READY;
+        files.add(sf);
+
+        PageItem item = new PageItem("p_" + (++pageCounter), fileId, 1);
+        item.sourceWidthPt = com.vezir.docstudio.model.PaperSize.A4.widthPt();
+        item.sourceHeightPt = com.vezir.docstudio.model.PaperSize.A4.heightPt();
+        item.textLayerKind = com.vezir.docstudio.model.TextLayerKind.NONE;
+
+        int insertAt = pages.size();
+        for (int i = pages.size() - 1; i >= 0; i--) {
+            if (pages.get(i).selected) {
+                insertAt = i + 1;
+                break;
+            }
+        }
+        pages.add(insertAt, item);
+        return true;
+    }
+
     public synchronized boolean hasAnalyzingFiles() {
         for (SourceFile sf : files) {
             if (sf.status == SourceFile.Status.ANALYZING) {
@@ -232,7 +368,7 @@ public final class StudioSession {
 
         if (sf.isPdf) {
             PdfRenderEngine.RenderedPage rp = PdfRenderEngine.renderPageAtDpi(
-                    ctx, uri, Math.max(0, page.pageIndex1Based - 1), 300);
+                    ctx, uri, Math.max(0, page.pageIndex1Based - 1), 300, sf.pdfPassword);
             Bitmap rot = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
             if (rot != rp.bitmap) rp.bitmap.recycle();
             return rot;

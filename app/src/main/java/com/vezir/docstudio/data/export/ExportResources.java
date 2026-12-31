@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.engine.BitmapFilterUtils;
 import com.vezir.docstudio.engine.OcrEngine;
@@ -35,19 +36,26 @@ public final class ExportResources implements Closeable {
         PDDocument existing = pdfCache.get(sf.id);
         if (existing != null) return existing;
         Uri uri = Uri.parse(sf.uriString);
+        String pwd = sf.pdfPassword != null ? sf.pdfPassword : "";
         if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
             File localFile = new File(uri.getPath());
             if (localFile.exists() && localFile.length() > 0) {
-                PDDocument loaded = PDDocument.load(localFile);
-                pdfCache.put(sf.id, loaded);
-                return loaded;
+                try {
+                    PDDocument loaded = PDDocument.load(localFile, pwd);
+                    pdfCache.put(sf.id, loaded);
+                    return loaded;
+                } catch (InvalidPasswordException e) {
+                    throw new SourcePasswordRequiredException(sf.id, sf.displayName, e);
+                }
             }
         }
         try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
             if (is == null) throw new IOException("Cannot open PDF stream");
-            PDDocument loaded = PDDocument.load(is);
+            PDDocument loaded = PDDocument.load(is, pwd);
             pdfCache.put(sf.id, loaded);
             return loaded;
+        } catch (InvalidPasswordException e) {
+            throw new SourcePasswordRequiredException(sf.id, sf.displayName, e);
         }
     }
 
@@ -71,11 +79,15 @@ public final class ExportResources implements Closeable {
         }
         Uri uri = Uri.parse(sf.uriString);
         if (sf.isPdf) {
-            PdfRenderEngine.RenderedPage rp = PdfRenderEngine.renderPageAtDpi(
-                    ctx, uri, Math.max(0, page.pageIndex1Based - 1), 300);
-            Bitmap rot = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
-            if (rot != rp.bitmap) rp.bitmap.recycle();
-            return rot;
+            try {
+                PdfRenderEngine.RenderedPage rp = PdfRenderEngine.renderPageAtDpi(
+                        ctx, uri, Math.max(0, page.pageIndex1Based - 1), 300, sf.pdfPassword);
+                Bitmap rot = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
+                if (rot != rp.bitmap) rp.bitmap.recycle();
+                return rot;
+            } catch (InvalidPasswordException e) {
+                throw new SourcePasswordRequiredException(sf.id, sf.displayName, e);
+            }
         }
         if (sf.isTiff) {
             Bitmap raw = TiffReader.readSinglePage(ctx, uri, Math.max(0, page.pageIndex1Based - 1));

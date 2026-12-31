@@ -21,6 +21,7 @@ import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory;
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode;
 import com.tom_roush.pdfbox.util.Matrix;
+import com.vezir.docstudio.model.FilterMode;
 import com.vezir.docstudio.model.OcrWord;
 import java.io.File;
 import java.io.IOException;
@@ -85,18 +86,65 @@ public final class PdfExportEngine {
         }
     }
 
+    /**
+     * Sayfa uzerine istege bagli serbest metin filigrani ve altbilgi sayfa numarasi tanimi.
+     */
+    public static final class OverlaySpec {
+        public final String watermarkText;
+        public final int pageNumber1Based;
+        public final int totalPages;
+        public final boolean addPageNumbers;
+
+        public OverlaySpec(String watermarkText, int pageNumber1Based, int totalPages, boolean addPageNumbers) {
+            this.watermarkText = (watermarkText != null && !watermarkText.trim().isEmpty())
+                    ? watermarkText.trim() : null;
+            this.pageNumber1Based = pageNumber1Based;
+            this.totalPages = totalPages;
+            this.addPageNumbers = addPageNumbers;
+        }
+
+        public boolean hasAny() {
+            return watermarkText != null || (addPageNumbers && totalPages > 0);
+        }
+    }
+
+    /**
+     * N-Up sayfa yerlesiminde tek bir yuva icindeki hazir PDF gorsel nesnesi ve opsiyonel OCR kelimeleri.
+     */
+    public static final class NupSlotEntry {
+        public final PDImageXObject image;
+        public final PageGeometry.FitRect innerFitTopLeft;
+        public final List<OcrWord> words;
+
+        public NupSlotEntry(PDImageXObject image, PageGeometry.FitRect innerFitTopLeft, List<OcrWord> words) {
+            this.image = image;
+            this.innerFitTopLeft = innerFitTopLeft;
+            this.words = words;
+        }
+    }
+
     private PdfExportEngine() {
     }
 
     /**
      * Kaynak PDF'ten bir sayfayi kayipsiz vektor olarak hedef dokumana kopyalar.
-     * Opsiyonel olarak yeniden boyutlandirir, gorunmez OCR katmanini siler ve yeni OCR kelimeleri ekler.
+     * Opsiyonel olarak yeniden boyutlandirir, gorunmez OCR katmanini siler, yeni OCR kelimeleri ve filigran/sayfa no ekler.
      */
     public static void appendVectorPage(PDDocument targetDoc, PDDocument sourceDoc,
                                         int pageIndex0Based, int extraRotationDegrees,
                                         float targetWpt, float targetHpt,
                                         boolean resizeNeeded, boolean stripInvisibleOcr,
                                         List<OcrWord> extraOcrWords, FontCache fonts) throws IOException {
+        appendVectorPage(targetDoc, sourceDoc, pageIndex0Based, extraRotationDegrees,
+                targetWpt, targetHpt, resizeNeeded, stripInvisibleOcr, extraOcrWords, fonts, null);
+    }
+
+    public static void appendVectorPage(PDDocument targetDoc, PDDocument sourceDoc,
+                                        int pageIndex0Based, int extraRotationDegrees,
+                                        float targetWpt, float targetHpt,
+                                        boolean resizeNeeded, boolean stripInvisibleOcr,
+                                        List<OcrWord> extraOcrWords, FontCache fonts,
+                                        OverlaySpec overlay) throws IOException {
         PDPage srcPage = sourceDoc.getPage(pageIndex0Based);
         PDPage imported = targetDoc.importPage(srcPage);
 
@@ -142,13 +190,18 @@ public final class PdfExportEngine {
                 if (extraOcrWords != null && !extraOcrWords.isEmpty() && fonts != null) {
                     drawInvisibleWords(post, fonts, extraOcrWords, fit, targetHpt);
                 }
+                if (overlay != null && overlay.hasAny() && fonts != null) {
+                    drawOverlays(post, fonts, targetWpt, targetHpt, overlay);
+                }
             }
         } else {
             if (extraRotationDegrees != 0) {
                 int cur = imported.getRotation();
                 imported.setRotation(((cur + extraRotationDegrees) % 360 + 360) % 360);
             }
-            if (extraOcrWords != null && !extraOcrWords.isEmpty() && fonts != null) {
+            boolean hasWords = extraOcrWords != null && !extraOcrWords.isEmpty() && fonts != null;
+            boolean hasOverlay = overlay != null && overlay.hasAny() && fonts != null;
+            if (hasWords || hasOverlay) {
                 PDRectangle box = imported.getCropBox() != null ? imported.getCropBox() : imported.getMediaBox();
                 int rot = ((imported.getRotation() % 360) + 360) % 360;
                 float llx = box != null ? box.getLowerLeftX() : 0f;
@@ -162,7 +215,6 @@ public final class PdfExportEngine {
                         targetDoc, imported, PDPageContentStream.AppendMode.APPEND, true, true)) {
                     post.saveGraphicsState();
                     if (rot != 0) {
-                        // Gorunur koordinat sistemini ham sayfa koordinatina hizala
                         Matrix inv = new Matrix();
                         inv.translate(llx + bw * 0.5f, lly + bh * 0.5f);
                         inv.rotate(Math.toRadians(rot));
@@ -171,8 +223,13 @@ public final class PdfExportEngine {
                     } else if (llx != 0f || lly != 0f) {
                         post.transform(Matrix.getTranslateInstance(llx, lly));
                     }
-                    PageGeometry.FitRect fit = new PageGeometry.FitRect(0f, 0f, visW, visH, 1f);
-                    drawInvisibleWords(post, fonts, extraOcrWords, fit, visH);
+                    if (hasWords) {
+                        PageGeometry.FitRect fit = new PageGeometry.FitRect(0f, 0f, visW, visH, 1f);
+                        drawInvisibleWords(post, fonts, extraOcrWords, fit, visH);
+                    }
+                    if (hasOverlay) {
+                        drawOverlays(post, fonts, visW, visH, overlay);
+                    }
                     post.restoreGraphicsState();
                 }
             }
@@ -268,10 +325,39 @@ public final class PdfExportEngine {
                                          float pageWidthPt, float pageHeightPt,
                                          List<OcrWord> ocrWords, PageGeometry.FitRect fit,
                                          FontCache fonts) throws IOException {
+        appendCcittG4Page(doc, g4Bytes, imgWidthPx, imgHeightPx, pageWidthPt, pageHeightPt,
+                ocrWords, fit, fonts, null);
+    }
+
+    public static void appendCcittG4Page(PDDocument doc, byte[] g4Bytes,
+                                         int imgWidthPx, int imgHeightPx,
+                                         float pageWidthPt, float pageHeightPt,
+                                         List<OcrWord> ocrWords, PageGeometry.FitRect fit,
+                                         FontCache fonts, OverlaySpec overlay) throws IOException {
         PDRectangle rect = new PDRectangle(pageWidthPt, pageHeightPt);
         PDPage page = new PDPage(rect);
         doc.addPage(page);
 
+        COSStream cosStream = createCcittG4Stream(doc, g4Bytes, imgWidthPx, imgHeightPx);
+        PDStream pdStream = new PDStream(cosStream);
+        PDImageXObject imageXObject = new PDImageXObject(pdStream, page.getResources());
+
+        try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+            cs.drawImage(imageXObject, 0, 0, pageWidthPt, pageHeightPt);
+            if (ocrWords != null && !ocrWords.isEmpty() && fonts != null) {
+                PageGeometry.FitRect effectiveFit = fit != null
+                        ? fit
+                        : new PageGeometry.FitRect(0f, 0f, pageWidthPt, pageHeightPt, 1f);
+                drawInvisibleWords(cs, fonts, ocrWords, effectiveFit, pageHeightPt);
+            }
+            if (overlay != null && overlay.hasAny() && fonts != null) {
+                drawOverlays(cs, fonts, pageWidthPt, pageHeightPt, overlay);
+            }
+        }
+    }
+
+    private static COSStream createCcittG4Stream(PDDocument doc, byte[] g4Bytes,
+                                                 int imgWidthPx, int imgHeightPx) throws IOException {
         COSStream cosStream = doc.getDocument().createCOSStream();
         try (OutputStream rawOut = cosStream.createRawOutputStream()) {
             rawOut.write(g4Bytes);
@@ -290,30 +376,73 @@ public final class PdfExportEngine {
         decodeParms.setInt(COSName.ROWS, imgHeightPx);
         decodeParms.setBoolean(COSName.BLACK_IS_1, false);
         cosStream.setItem(COSName.DECODE_PARMS, decodeParms);
+        return cosStream;
+    }
 
-        PDStream pdStream = new PDStream(cosStream);
-        PDImageXObject imageXObject = new PDImageXObject(pdStream, page.getResources());
+    /**
+     * N-Up sayfalari icin filtre uygulanmis gorseli dogrudan PDImageXObject olarak uretir.
+     */
+    public static PDImageXObject createImageXObject(PDDocument doc, Bitmap bmp,
+                                                    FilterMode mode, int targetDpi) throws IOException {
+        if (mode == FilterMode.FAX_300DPI_G4) {
+            byte[] g4 = BitmapFilterUtils.encodeBitmapToCcittG4(bmp);
+            COSStream cosStream = createCcittG4Stream(doc, g4, bmp.getWidth(), bmp.getHeight());
+            return new PDImageXObject(new PDStream(cosStream), null);
+        }
+        if (mode == FilterMode.MAGIC_COLOR || mode == FilterMode.BW_ADAPTIVE) {
+            Bitmap filtered = BitmapFilterUtils.applyFilterCopy(bmp, mode);
+            try {
+                return JPEGFactory.createFromImage(doc, filtered, 0.90f);
+            } finally {
+                filtered.recycle();
+            }
+        }
+        float q = (targetDpi <= 150) ? 0.78f : 0.90f;
+        return JPEGFactory.createFromImage(doc, bmp, q);
+    }
 
+    /**
+     * Birden fazla yuva gorselini tek bir PDF yapragi uzerine (2-up veya 4-up) yerlestirir.
+     */
+    public static void appendNupSheetPage(PDDocument doc, float sheetW, float sheetH,
+                                          List<NupSlotEntry> entries,
+                                          FontCache fonts, OverlaySpec overlay) throws IOException {
+        PDPage page = new PDPage(new PDRectangle(sheetW, sheetH));
+        doc.addPage(page);
         try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
-            cs.drawImage(imageXObject, 0, 0, pageWidthPt, pageHeightPt);
-            if (ocrWords != null && !ocrWords.isEmpty() && fonts != null) {
-                PageGeometry.FitRect effectiveFit = fit != null
-                        ? fit
-                        : new PageGeometry.FitRect(0f, 0f, pageWidthPt, pageHeightPt, 1f);
-                drawInvisibleWords(cs, fonts, ocrWords, effectiveFit, pageHeightPt);
+            for (NupSlotEntry entry : entries) {
+                if (entry == null || entry.image == null || entry.innerFitTopLeft == null) continue;
+                PageGeometry.FitRect r = entry.innerFitTopLeft;
+                float pdfY = sheetH - r.y - r.h;
+                cs.drawImage(entry.image, r.x, pdfY, r.w, r.h);
+                if (entry.words != null && !entry.words.isEmpty() && fonts != null) {
+                    drawInvisibleWords(cs, fonts, entry.words, r, sheetH);
+                }
+            }
+            if (overlay != null && overlay.hasAny() && fonts != null) {
+                drawOverlays(cs, fonts, sheetW, sheetH, overlay);
             }
         }
     }
 
     /**
      * Raster (Orijinal, Sihirli Renk, Uyarlamali S/B veya duzenlenmis) Bitmap'i PDF sayfasina ekler
-     * ve varsa kelime konumlu gorunmez OCR metin katmanini gomer.
+     * ve varsa kelime konumlu gorunmez OCR metin katmanini ve filigran/sayfa numarasini gomer.
      */
     public static void appendRasterPageWithWords(PDDocument doc, Bitmap bitmap,
                                                  float pageWidthPt, float pageHeightPt,
                                                  float jpegQuality,
                                                  List<OcrWord> ocrWords, PageGeometry.FitRect fit,
                                                  FontCache fonts) throws IOException {
+        appendRasterPageWithWords(doc, bitmap, pageWidthPt, pageHeightPt, jpegQuality,
+                ocrWords, fit, fonts, null);
+    }
+
+    public static void appendRasterPageWithWords(PDDocument doc, Bitmap bitmap,
+                                                 float pageWidthPt, float pageHeightPt,
+                                                 float jpegQuality,
+                                                 List<OcrWord> ocrWords, PageGeometry.FitRect fit,
+                                                 FontCache fonts, OverlaySpec overlay) throws IOException {
         PDRectangle rect = new PDRectangle(pageWidthPt, pageHeightPt);
         PDPage page = new PDPage(rect);
         doc.addPage(page);
@@ -326,6 +455,70 @@ public final class PdfExportEngine {
                         ? fit
                         : new PageGeometry.FitRect(0f, 0f, pageWidthPt, pageHeightPt, 1f);
                 drawInvisibleWords(cs, fonts, ocrWords, effectiveFit, pageHeightPt);
+            }
+            if (overlay != null && overlay.hasAny() && fonts != null) {
+                drawOverlays(cs, fonts, pageWidthPt, pageHeightPt, overlay);
+            }
+        }
+    }
+
+    /**
+     * Kullanicinin girdigi serbest filigran metnini ve/veya sayfa numarasini vektor metin olarak cizer.
+     */
+    public static void drawOverlays(PDPageContentStream cs, FontCache fonts,
+                                    float pageW, float pageH, OverlaySpec overlay) {
+        if (overlay == null || !overlay.hasAny() || fonts == null) return;
+        PDFont latin = fonts.getLatinFont();
+        if (latin == null) return;
+
+        if (overlay.watermarkText != null) {
+            try {
+                boolean arabic = containsArabic(overlay.watermarkText);
+                PDFont wmFont = arabic ? fonts.getArabicFont() : latin;
+                String clean = stripUnsupportedChars(wmFont, overlay.watermarkText);
+                if (!clean.isEmpty()) {
+                    float fontSize = Math.max(18f, Math.min(54f, Math.min(pageW, pageH) * 0.08f));
+                    float textW = (wmFont.getStringWidth(clean) / 1000f) * fontSize;
+                    float maxSpan = Math.min(pageW, pageH) * 0.85f;
+                    if (textW > maxSpan && textW > 1f) {
+                        fontSize *= (maxSpan / textW);
+                        textW = (wmFont.getStringWidth(clean) / 1000f) * fontSize;
+                    }
+                    cs.saveGraphicsState();
+                    cs.setNonStrokingColor(195, 195, 195);
+                    cs.beginText();
+                    cs.setRenderingMode(RenderingMode.FILL);
+                    cs.setFont(wmFont, fontSize);
+                    Matrix m = new Matrix();
+                    m.translate(pageW * 0.5f, pageH * 0.5f);
+                    m.rotate(Math.toRadians(45.0));
+                    m.translate(-textW * 0.5f, -fontSize * 0.35f);
+                    cs.setTextMatrix(m);
+                    cs.showText(clean);
+                    cs.endText();
+                    cs.restoreGraphicsState();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (overlay.addPageNumbers && overlay.totalPages > 0) {
+            try {
+                String label = overlay.pageNumber1Based + " / " + overlay.totalPages;
+                float fontSize = 9.5f;
+                float textW = (latin.getStringWidth(label) / 1000f) * fontSize;
+                float x = Math.max(12f, (pageW - textW) * 0.5f);
+                float y = 18f;
+                cs.saveGraphicsState();
+                cs.setNonStrokingColor(90, 90, 90);
+                cs.beginText();
+                cs.setRenderingMode(RenderingMode.FILL);
+                cs.setFont(latin, fontSize);
+                cs.setTextMatrix(AffineTransform.getTranslateInstance(x, y));
+                cs.showText(label);
+                cs.endText();
+                cs.restoreGraphicsState();
+            } catch (Exception ignored) {
             }
         }
     }

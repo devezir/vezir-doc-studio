@@ -1,6 +1,11 @@
 package com.vezir.docstudio.ui;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
@@ -11,17 +16,30 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.vezir.docstudio.R;
+import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.ErrorLogStore;
+import com.vezir.docstudio.data.SessionPersistence;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.data.ThemeHelper;
+import com.vezir.docstudio.data.export.ExportResources;
 import com.vezir.docstudio.engine.BitmapFilterUtils;
 import com.vezir.docstudio.engine.CornerDetector;
+import com.vezir.docstudio.engine.DeskewEngine;
+import com.vezir.docstudio.engine.OcrEngine;
+import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.engine.PerspectiveWarper;
+import com.vezir.docstudio.engine.TessdataManager;
 import com.vezir.docstudio.model.CornerPoint;
 import com.vezir.docstudio.model.FilterMode;
+import com.vezir.docstudio.model.OcrWord;
 import com.vezir.docstudio.model.PageItem;
+import com.vezir.docstudio.model.SourceFile;
+import com.vezir.docstudio.model.StudioModule;
+import com.vezir.docstudio.model.TextLayerKind;
 import com.vezir.docstudio.ui.editor.EditorSessionState;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -60,6 +78,12 @@ public class EditorActivity extends Activity {
         pageIndex = getIntent().getIntExtra(EXTRA_PAGE_INDEX, 0);
         buildUi();
         loadCurrentPage();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        SessionPersistence.save(this);
     }
 
     @Override
@@ -162,8 +186,12 @@ public class EditorActivity extends Activity {
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setPadding(pad, ThemeHelper.dp(this, 4), pad, pad);
 
+        boolean advancedTools = AppPrefs.isModuleEnabled(this, StudioModule.ADVANCED_TOOLS);
         addTool(tools, getString(R.string.btn_auto_corners), v -> autoDetect());
         addTool(tools, getString(R.string.btn_warp_crop), v -> applyWarp());
+        if (advancedTools) {
+            addTool(tools, getString(R.string.btn_deskew), v -> applyDeskew());
+        }
         addTool(tools, getString(R.string.btn_reset_corners), v -> cropView.resetCorners());
         addTool(tools, getString(R.string.btn_rotate), v -> rotateCurrent());
 
@@ -187,6 +215,9 @@ public class EditorActivity extends Activity {
         addTool(tools, getString(R.string.btn_apply_magic), v -> applyFilterPreview(FilterMode.MAGIC_COLOR));
         addTool(tools, getString(R.string.btn_apply_bw), v -> applyFilterPreview(FilterMode.BW_ADAPTIVE));
         addTool(tools, getString(R.string.btn_apply_orig), v -> applyFilterPreview(FilterMode.ORIGINAL));
+        if (advancedTools) {
+            addTool(tools, getString(R.string.btn_view_text), v -> extractAndShowPageText());
+        }
 
         scroll.addView(tools);
         bottomPanel.addView(scroll);
@@ -313,6 +344,125 @@ public class EditorActivity extends Activity {
                 }
             });
         });
+    }
+
+    private void applyDeskew() {
+        snapshotCleanIfShowing();
+        Bitmap src = getCleanSource();
+        if (src == null) return;
+        statusText.setText(getString(R.string.status_analyzing));
+        final Bitmap srcCopy = src.copy(Bitmap.Config.ARGB_8888, false);
+        executor.execute(() -> {
+            Bitmap deskewed = DeskewEngine.deskew(srcCopy);
+            final boolean changed = (deskewed != srcCopy);
+            srcCopy.recycle();
+            mainHandler.post(() -> {
+                if (!changed) {
+                    statusText.setText(getString(R.string.status_deskew_none));
+                    return;
+                }
+                recycleSafe(cleanWorkingBitmap);
+                cleanWorkingBitmap = deskewed;
+                previewFilterShowing = false;
+                rasterDirty = true;
+                geometryDirty = true;
+                cropView.setBitmap(deskewed, null);
+                if (pendingFilterMode != FilterMode.ORIGINAL) {
+                    showFilterPreviewAsync(pendingFilterMode, getString(R.string.status_deskew_done));
+                } else {
+                    statusText.setText(getString(R.string.status_deskew_done));
+                }
+            });
+        });
+    }
+
+    private static final String[] QUICK_OCR_LANGS = new String[]{"tur+eng", "tur", "eng", "deu", "spa", "fra", "ara", "rus"};
+
+    private void extractAndShowPageText() {
+        List<PageItem> pages = StudioSession.get().getPages();
+        if (pageIndex < 0 || pageIndex >= pages.size()) return;
+        final PageItem page = pages.get(pageIndex);
+        snapshotCleanIfShowing();
+        final Bitmap clean = getCleanSource();
+        final Bitmap bmpCopy = (clean != null && !clean.isRecycled())
+                ? clean.copy(Bitmap.Config.ARGB_8888, false) : null;
+
+        int langIdx = AppPrefs.getOcrLangIndex(this);
+        String chosenLang = (langIdx >= 0 && langIdx < QUICK_OCR_LANGS.length)
+                ? QUICK_OCR_LANGS[langIdx] : "tur+eng";
+        final String effectiveLang = TessdataManager.getMissingLanguages(this, chosenLang).isEmpty()
+                ? chosenLang : "tur+eng";
+
+        statusText.setText(getString(R.string.status_analyzing));
+        executor.execute(() -> {
+            String extracted = "";
+            try {
+                SourceFile sf = StudioSession.get().findFileById(page.sourceFileId);
+                if (sf != null && sf.isPdf && !page.isEditedRaster()
+                        && !page.geometryModified && page.textLayerKind != TextLayerKind.NONE) {
+                    try (ExportResources res = new ExportResources()) {
+                        PDDocument doc = res.getOrOpenPdf(EditorActivity.this, sf);
+                        List<OcrWord> words = PdfRenderEngine.extractPageWords(
+                                doc, Math.max(0, page.pageIndex1Based - 1));
+                        extracted = OcrEngine.wordsToPlainText(words);
+                    }
+                } else if (bmpCopy != null) {
+                    try (OcrEngine.Session ocr = new OcrEngine.Session(EditorActivity.this, effectiveLang)) {
+                        List<OcrWord> words = ocr.recognizeWords(bmpCopy);
+                        extracted = OcrEngine.wordsToPlainText(words);
+                    }
+                }
+            } catch (Exception e) {
+                ErrorLogStore.record(EditorActivity.this, "EDITOR_OCR_VIEW", e);
+                final String err = ErrorLogStore.formatShortError(e);
+                mainHandler.post(() -> statusText.setText(getString(R.string.status_error, err)));
+                return;
+            } finally {
+                recycleSafe(bmpCopy);
+            }
+
+            final String resultText = extracted.trim();
+            mainHandler.post(() -> {
+                if (resultText.isEmpty()) {
+                    statusText.setText(getString(R.string.status_no_text_found));
+                    return;
+                }
+                statusText.setText(getString(R.string.status_ready));
+                showPageTextDialog(resultText);
+            });
+        });
+    }
+
+    private void showPageTextDialog(final String text) {
+        ScrollView sv = new ScrollView(this);
+        int p = ThemeHelper.dp(this, 14);
+        sv.setPadding(p, p, p, p);
+        TextView tv = UiKit.makeText(this, text, 13f, false);
+        tv.setTextIsSelectable(true);
+        sv.addView(tv);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.text_viewer_title)
+                .setView(sv)
+                .setPositiveButton(R.string.btn_copy, (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Vezir OCR", text));
+                        statusText.setText(getString(R.string.status_copied));
+                    }
+                })
+                .setNeutralButton(R.string.btn_share_file, (d, w) -> {
+                    Intent share = new Intent(Intent.ACTION_SEND);
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_TEXT, text);
+                    try {
+                        startActivity(Intent.createChooser(share, getString(R.string.btn_share_file)));
+                    } catch (Exception e) {
+                        statusText.setText(getString(R.string.status_no_app_to_open));
+                    }
+                })
+                .setNegativeButton(R.string.btn_close, null)
+                .show();
     }
 
     private void rotateCurrent() {

@@ -5,9 +5,9 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.vezir.docstudio.R;
-import com.vezir.docstudio.data.ExportOrchestrator;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.engine.OcrEngine;
+import com.vezir.docstudio.engine.OcrPolicy;
 import com.vezir.docstudio.engine.PdfExportEngine;
 import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.model.OcrAction;
@@ -29,11 +29,21 @@ public final class TxtExporter {
     }
 
     public static String extractPageText(Context ctx, ExportResources res,
-                                         PageItem page, ExportOrchestrator.ExportOptions opts) throws IOException {
+                                         PageItem page, ExportOptions opts) throws IOException {
+        if (opts.isCancelled()) {
+            throw new ExportCancelledException();
+        }
         SourceFile sf = StudioSession.get().findFileById(page.sourceFileId);
         if (sf == null) return "";
 
-        OcrAction act = ExportOrchestrator.resolveEffectiveOcr(page, opts);
+        if (sf.isPdf && !sf.textAnalysisComplete) {
+            PDDocument srcDoc = res.getOrOpenPdf(ctx, sf);
+            PdfRenderEngine.ensurePageTextKindAnalyzed(srcDoc, sf, page);
+        }
+
+        OcrAction act = OcrPolicy.resolveEffectiveOcr(
+                page.textLayerKind, page.ocrAction, opts.overrideOcr,
+                opts.skipDigitalTextOnOcr, page.geometryModified);
         if (act == OcrAction.REMOVE_OCR) {
             return "";
         }
@@ -56,8 +66,8 @@ public final class TxtExporter {
     }
 
     public static void exportSingle(Context ctx, List<PageItem> pages,
-                                    ExportOrchestrator.ExportOptions opts, Uri targetUri,
-                                    ExportOrchestrator.ProgressListener listener,
+                                    ExportOptions opts, Uri targetUri,
+                                    ProgressListener listener,
                                     ExportResources sharedResources) throws IOException {
         PdfExportEngine.init(ctx);
         boolean owns = (sharedResources == null);
@@ -66,6 +76,9 @@ public final class TxtExporter {
         try {
             int total = pages.size();
             for (int i = 0; i < total; i++) {
+                if (opts.isCancelled()) {
+                    throw new ExportCancelledException();
+                }
                 if (listener != null) listener.onProgress(i + 1, total, true);
                 String text = extractPageText(ctx, res, pages.get(i), opts);
                 if (i > 0) out.append("\n\n");
@@ -73,6 +86,9 @@ public final class TxtExporter {
                 if (!text.isEmpty()) {
                     out.append(text);
                 }
+            }
+            if (opts.isCancelled()) {
+                throw new ExportCancelledException();
             }
             try (OutputStream os = ctx.getContentResolver().openOutputStream(targetUri)) {
                 if (os == null) throw new IOException("Cannot open TXT output stream");

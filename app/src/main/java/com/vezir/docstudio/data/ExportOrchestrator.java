@@ -3,18 +3,17 @@ package com.vezir.docstudio.data;
 import android.content.Context;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import com.vezir.docstudio.data.export.ExportCancelledException;
+import com.vezir.docstudio.data.export.ExportOptions;
 import com.vezir.docstudio.data.export.ExportResources;
 import com.vezir.docstudio.data.export.ImageFolderExporter;
 import com.vezir.docstudio.data.export.PdfExporter;
+import com.vezir.docstudio.data.export.ProgressListener;
 import com.vezir.docstudio.data.export.TiffExporter;
 import com.vezir.docstudio.data.export.TxtExporter;
 import com.vezir.docstudio.engine.ExportNaming;
-import com.vezir.docstudio.engine.OcrPolicy;
 import com.vezir.docstudio.model.ExportFormat;
-import com.vezir.docstudio.model.FilterMode;
-import com.vezir.docstudio.model.OcrAction;
 import com.vezir.docstudio.model.PageItem;
-import com.vezir.docstudio.model.PageSizeSpec;
 import com.vezir.docstudio.model.SourceFile;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -29,44 +28,11 @@ import java.util.Set;
 
 /**
  * Disa aktarma yonlendiricisi (facade).
- * Formatlara gore ilgili exporter sinifina delege eder ve paylasimli OCR/PDF
- * kaynaklarinin yasam dongusunu yonetir.
+ * Tek yonlu bagimlilik: ExportOrchestrator -> data.export.* -> engine/model.
  */
 public final class ExportOrchestrator {
 
-    public interface ProgressListener {
-        void onProgress(int current, int total, boolean isOcrStage);
-    }
-
-    public static final class ExportOptions {
-        public final FilterMode overrideFilter;
-        public final PageSizeSpec overrideSize;
-        public final OcrAction overrideOcr;
-        public final boolean skipDigitalTextOnOcr;
-        public final String ocrLangSpec;
-
-        public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
-                             OcrAction overrideOcr, boolean skipDigitalTextOnOcr,
-                             String ocrLangSpec) {
-            this.overrideFilter = overrideFilter;
-            this.overrideSize = overrideSize;
-            this.overrideOcr = overrideOcr;
-            this.skipDigitalTextOnOcr = skipDigitalTextOnOcr;
-            this.ocrLangSpec = (ocrLangSpec == null || ocrLangSpec.trim().isEmpty())
-                    ? "tur+eng" : ocrLangSpec.trim();
-        }
-    }
-
     private ExportOrchestrator() {
-    }
-
-    public static OcrAction resolveEffectiveOcr(PageItem page, ExportOptions opts) {
-        return OcrPolicy.resolveEffectiveOcr(
-                page.textLayerKind,
-                page.ocrAction,
-                opts.overrideOcr,
-                opts.skipDigitalTextOnOcr,
-                page.geometryModified);
     }
 
     public static void exportSingleTarget(Context ctx, List<PageItem> pages,
@@ -97,10 +63,18 @@ public final class ExportOrchestrator {
         }
 
         int total = pages.size();
+        String dateTag = opts.addDatePrefix ? ExportNaming.todayDateTag() : null;
+        Set<String> usedPageNames = new HashSet<>();
         try (ExportResources res = new ExportResources()) {
             for (int i = 0; i < total; i++) {
+                if (opts.isCancelled()) {
+                    throw new ExportCancelledException();
+                }
                 PageItem page = pages.get(i);
-                String baseName = String.format(Locale.US, "page_%03d", i + 1);
+                String rawPageName = String.format(Locale.US, "page_%03d", i + 1);
+                String baseName = (opts.fileNamePrefix != null || dateTag != null)
+                        ? ExportNaming.buildUniqueBaseName(rawPageName, i + 1, usedPageNames, opts.fileNamePrefix, dateTag)
+                        : rawPageName;
 
                 if (format == ExportFormat.PDF_PER_PAGE) {
                     if (listener != null) listener.onProgress(i + 1, total, false);
@@ -174,6 +148,9 @@ public final class ExportOrchestrator {
 
         try (ExportResources res = new ExportResources()) {
             for (int i = 0; i < totalFiles; i++) {
+                if (opts.isCancelled()) {
+                    throw new ExportCancelledException();
+                }
                 Map.Entry<String, List<PageItem>> entry = nonEmpty.get(i);
                 final int pageOffset = processedPages;
                 final int grandTotal = Math.max(1, totalPagesAll);
@@ -181,7 +158,9 @@ public final class ExportOrchestrator {
                         : (cur, subTotal, isOcr) -> listener.onProgress(pageOffset + cur, grandTotal, isOcr);
 
                 SourceFile sf = StudioSession.get().findFileById(entry.getKey());
-                String base = ExportNaming.buildUniqueBaseName(sf != null ? sf.displayName : null, i + 1, usedNames);
+                String dateTag = opts.addDatePrefix ? ExportNaming.todayDateTag() : null;
+                String base = ExportNaming.buildUniqueBaseName(
+                        sf != null ? sf.displayName : null, i + 1, usedNames, opts.fileNamePrefix, dateTag);
                 String fileName = base + ext;
 
                 Uri fileUri = DocumentsContract.createDocument(

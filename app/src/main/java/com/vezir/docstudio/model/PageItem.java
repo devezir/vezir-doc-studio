@@ -52,8 +52,15 @@ public final class PageItem {
      * Hedef boyut belirtilmemisse etkin kaynak boyutunu, belirtilmisse yonu eslestirilmis hedef boyutu dondurur.
      */
     public float[] resolveTargetSizePt(PageSizeSpec overrideSize) {
+        return resolveTargetSizePt(overrideSize, true);
+    }
+
+    public float[] resolveTargetSizePt(PageSizeSpec overrideSize, boolean pageResizeEnabled) {
         float effW = getEffectiveSourceWidthPt();
         float effH = getEffectiveSourceHeightPt();
+        if (!pageResizeEnabled) {
+            return new float[]{effW, effH};
+        }
         PageSizeSpec effective = overrideSize != null ? overrideSize : targetSize;
         if (effective == null) {
             return new float[]{effW, effH};

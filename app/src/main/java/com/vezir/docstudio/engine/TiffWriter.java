@@ -1,8 +1,11 @@
 package com.vezir.docstudio.engine;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.util.List;
 
 /**
@@ -125,5 +128,83 @@ public final class TiffWriter {
         out.write((v >>> 8) & 0xFF);
         out.write((v >>> 16) & 0xFF);
         out.write((v >>> 24) & 0xFF);
+    }
+
+    /**
+     * Bellek dostu (O(1) RAM) akisli cok sayfali CCITT Group 4 TIFF yazici.
+     * Her sayfa dogrudan dosyaya yazilir; onceki sayfanin nextIfdOffset alani geri yamalanir.
+     */
+    public static final class StreamingWriter implements Closeable {
+        private final RandomAccessFile raf;
+        private long lastNextIfdPos = -1L;
+        private long currentOffset = 8L;
+        private int pageCount = 0;
+
+        public StreamingWriter(File targetFile) throws IOException {
+            this.raf = new RandomAccessFile(targetFile, "rw");
+            this.raf.setLength(0L);
+            // TIFF Header (8 byte): "II", 42, First IFD = 8 (sayfa eklenirse gecerli)
+            byte[] header = new byte[]{'I', 'I', 42, 0, 8, 0, 0, 0};
+            this.raf.write(header);
+        }
+
+        public void addPage(Page p) throws IOException {
+            long ifdOffset = currentOffset;
+            if (lastNextIfdPos >= 0L) {
+                raf.seek(lastNextIfdPos);
+                writeIntLEBuf(raf, (int) ifdOffset);
+                raf.seek(ifdOffset);
+            }
+
+            final int entryCount = 13;
+            int ifdSize = 2 + entryCount * 12 + 4;
+            int xResOffset = (int) (ifdOffset + ifdSize);
+            int yResOffset = xResOffset + 8;
+            int stripOffset = yResOffset + 8;
+
+            ByteArrayOutputStream buf = new ByteArrayOutputStream(ifdSize + 16);
+            writeShortLE(buf, entryCount);
+            writeTag(buf, 254, TYPE_LONG, 1, 0);
+            writeTag(buf, 256, TYPE_LONG, 1, p.width);
+            writeTag(buf, 257, TYPE_LONG, 1, p.height);
+            writeTag(buf, 258, TYPE_SHORT, 1, 1);
+            writeTag(buf, 259, TYPE_SHORT, 1, 4);
+            writeTag(buf, 262, TYPE_SHORT, 1, 0);
+            writeTag(buf, 273, TYPE_LONG, 1, stripOffset);
+            writeTag(buf, 277, TYPE_SHORT, 1, 1);
+            writeTag(buf, 278, TYPE_LONG, 1, p.height);
+            writeTag(buf, 279, TYPE_LONG, 1, p.g4Data.length);
+            writeTag(buf, 282, TYPE_RATIONAL, 1, xResOffset);
+            writeTag(buf, 283, TYPE_RATIONAL, 1, yResOffset);
+            writeTag(buf, 296, TYPE_SHORT, 1, 2);
+            writeIntLE(buf, 0); // nextIfdOffset (sonraki sayfa eklenirse yamalanir)
+            writeIntLE(buf, p.dpiX);
+            writeIntLE(buf, 1);
+            writeIntLE(buf, p.dpiY);
+            writeIntLE(buf, 1);
+
+            raf.write(buf.toByteArray());
+            raf.write(p.g4Data);
+
+            lastNextIfdPos = ifdOffset + 2 + entryCount * 12;
+            currentOffset = stripOffset + (long) p.g4Data.length;
+            pageCount++;
+        }
+
+        public int getPageCount() {
+            return pageCount;
+        }
+
+        @Override
+        public void close() throws IOException {
+            raf.close();
+        }
+
+        private static void writeIntLEBuf(RandomAccessFile r, int v) throws IOException {
+            r.writeByte(v & 0xFF);
+            r.writeByte((v >>> 8) & 0xFF);
+            r.writeByte((v >>> 16) & 0xFF);
+            r.writeByte((v >>> 24) & 0xFF);
+        }
     }
 }

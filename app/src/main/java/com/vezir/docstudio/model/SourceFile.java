@@ -27,6 +27,9 @@ public final class SourceFile {
     public final List<TextLayerKind> pageTextKinds = new ArrayList<>();
     public Status status = Status.ADDED;
     public String errorMessage;
+    public volatile String pdfPassword;
+    public volatile boolean passwordRequired;
+    public volatile boolean textAnalysisComplete = true;
 
     public SourceFile(String id, String uriString, String displayName,
                       long sizeBytes, boolean isPdf, boolean isTiff) {

@@ -1,6 +1,8 @@
 package com.vezir.docstudio.engine;
 
 import com.vezir.docstudio.model.OcrWord;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Saf Java sayfa sigdirma, dondurme ve OCR kelime koordinat donusumu yardimcisi.
@@ -103,6 +105,65 @@ public final class PageGeometry {
         float pdfBottomY = dstPageH - (fit.y + word.y1 * fit.h);
         float baselineY = pdfBottomY + h * 0.15f;
         return new PdfWordRect(x, baselineY, w, h);
+    }
+
+    /**
+     * N-Up yerlesim icin hedef yaprak boyutunu dondurur (2-up: yatay, 4-up: dikey).
+     */
+    public static float[] resolveNupSheetSizePt(int nupMode, float baseW, float baseH) {
+        if (baseW <= 0f || baseH <= 0f) {
+            throw new IllegalArgumentException("Sheet dimensions must be positive");
+        }
+        if (nupMode == 2) {
+            return new float[]{Math.max(baseW, baseH), Math.min(baseW, baseH)};
+        }
+        if (nupMode == 4) {
+            return new float[]{Math.min(baseW, baseH), Math.max(baseW, baseH)};
+        }
+        return new float[]{baseW, baseH};
+    }
+
+    /**
+     * Sol-ust koordinat sisteminde N-Up yuva dikdortgenlerini hesaplar.
+     */
+    public static List<FitRect> computeNupSlots(int nupMode, float sheetW, float sheetH,
+                                                float marginPt, float gapPt) {
+        if (sheetW <= 0f || sheetH <= 0f) {
+            throw new IllegalArgumentException("Sheet dimensions must be positive");
+        }
+        if (marginPt < 0f || gapPt < 0f) {
+            throw new IllegalArgumentException("Margin and gap must be non-negative");
+        }
+        List<FitRect> slots = new ArrayList<>();
+        if (nupMode == 2) {
+            float slotW = (sheetW - 2f * marginPt - gapPt) * 0.5f;
+            float slotH = sheetH - 2f * marginPt;
+            if (slotW <= 0f || slotH <= 0f) {
+                throw new IllegalArgumentException("Sheet too small for 2-up margins");
+            }
+            slots.add(new FitRect(marginPt, marginPt, slotW, slotH, 1f));
+            slots.add(new FitRect(marginPt + slotW + gapPt, marginPt, slotW, slotH, 1f));
+            return slots;
+        }
+        if (nupMode == 4) {
+            float slotW = (sheetW - 2f * marginPt - gapPt) * 0.5f;
+            float slotH = (sheetH - 2f * marginPt - gapPt) * 0.5f;
+            if (slotW <= 0f || slotH <= 0f) {
+                throw new IllegalArgumentException("Sheet too small for 4-up margins");
+            }
+            slots.add(new FitRect(marginPt, marginPt, slotW, slotH, 1f));
+            slots.add(new FitRect(marginPt + slotW + gapPt, marginPt, slotW, slotH, 1f));
+            slots.add(new FitRect(marginPt, marginPt + slotH + gapPt, slotW, slotH, 1f));
+            slots.add(new FitRect(marginPt + slotW + gapPt, marginPt + slotH + gapPt, slotW, slotH, 1f));
+            return slots;
+        }
+        float singleW = sheetW - 2f * marginPt;
+        float singleH = sheetH - 2f * marginPt;
+        if (singleW <= 0f || singleH <= 0f) {
+            throw new IllegalArgumentException("Sheet too small for margins");
+        }
+        slots.add(new FitRect(marginPt, marginPt, singleW, singleH, 1f));
+        return slots;
     }
 
     private static float clamp01(float v) {

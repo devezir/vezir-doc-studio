@@ -3,6 +3,10 @@
 
     <!-- Yalnizca kullanicinin onayladigi ek OCR dil paketlerini indirmek icin kullanilir. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Uzun disa aktarmalari arka planda surdurmek icin Foreground Service izinleri. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="false"
@@ -31,6 +35,11 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/tiff" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
@@ -39,6 +48,11 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/tiff" />
             </intent-filter>
         </activity>
 
@@ -49,6 +63,11 @@
         <activity
             android:name=".ui.EditorActivity"
             android:exported="false" />
+
+        <service
+            android:name=".data.export.ExportService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <provider
             android:name=".data.TempImageProvider"
