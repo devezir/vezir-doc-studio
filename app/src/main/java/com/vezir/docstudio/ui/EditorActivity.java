@@ -76,6 +76,8 @@ public class EditorActivity extends Activity {
     private TextView titleText;
     private TextView statusText;
     private Button eraserBtn;
+    private Button eraserSizeBtn;
+    private int eraserSizeIdx = 1; // 0=kucuk(18), 1=orta(32), 2=buyuk(56)
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -209,6 +211,15 @@ public class EditorActivity extends Activity {
         eraserBtn.setOnClickListener(v -> toggleEraser());
         tools.addView(eraserBtn);
 
+        eraserSizeBtn = UiKit.makeCompactButton(this, getString(R.string.sig_size_medium), false);
+        LinearLayout.LayoutParams esLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        esLp.setMarginEnd(ThemeHelper.dp(this, 6));
+        eraserSizeBtn.setLayoutParams(esLp);
+        eraserSizeBtn.setVisibility(View.GONE);
+        eraserSizeBtn.setOnClickListener(v -> cycleEraserSize());
+        tools.addView(eraserSizeBtn);
+
         addTool(tools, getString(R.string.btn_undo), v -> {
             if (cropView.undo()) {
                 previewFilterShowing = false;
@@ -301,6 +312,7 @@ public class EditorActivity extends Activity {
         editorRotatedDeg = 0;
         cropView.setEraserMode(false);
         eraserBtn.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
+        if (eraserSizeBtn != null) eraserSizeBtn.setVisibility(View.GONE);
 
         titleText.setText(getString(R.string.editor_title, pageIndex + 1, pages.size()));
         statusText.setText(getString(R.string.status_analyzing));
@@ -535,6 +547,28 @@ public class EditorActivity extends Activity {
         cropView.setEraserMode(next);
         eraserBtn.setTextColor(ThemeHelper.resolveColor(this,
                 next ? R.attr.dsPrimaryColor : R.attr.dsTextMainColor));
+        if (eraserSizeBtn != null) {
+            eraserSizeBtn.setVisibility(next ? View.VISIBLE : View.GONE);
+        }
+        if (next) {
+            applyCurrentEraserSize();
+        }
+    }
+
+    private void cycleEraserSize() {
+        eraserSizeIdx = (eraserSizeIdx + 1) % 3;
+        applyCurrentEraserSize();
+    }
+
+    private void applyCurrentEraserSize() {
+        float radius = eraserSizeIdx == 0 ? 18f : (eraserSizeIdx == 2 ? 56f : 32f);
+        int labelRes = eraserSizeIdx == 0
+                ? R.string.sig_size_small
+                : (eraserSizeIdx == 2 ? R.string.sig_size_large : R.string.sig_size_medium);
+        cropView.setBrushSize(radius);
+        if (eraserSizeBtn != null) {
+            eraserSizeBtn.setText(getString(labelRes));
+        }
     }
 
     private void applyFilterPreview(FilterMode mode) {
@@ -542,6 +576,7 @@ public class EditorActivity extends Activity {
         pendingFilterMode = mode;
         cropView.setEraserMode(false);
         eraserBtn.setTextColor(ThemeHelper.resolveColor(this, R.attr.dsTextMainColor));
+        if (eraserSizeBtn != null) eraserSizeBtn.setVisibility(View.GONE);
 
         if (mode == FilterMode.ORIGINAL) {
             Bitmap clean = getCleanSource();

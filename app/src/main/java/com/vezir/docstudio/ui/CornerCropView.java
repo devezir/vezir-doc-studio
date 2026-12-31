@@ -22,6 +22,7 @@ import java.util.Deque;
 public class CornerCropView extends View {
 
     private static final int HANDLE_NONE = -1;
+    private static final int MAX_UNDO_STEPS = 6;
     // 0..3: koseler (TL, TR, BR, BL), 4..7: kenar ortalari (ust, sag, alt, sol)
 
     private Bitmap displayBitmap;
@@ -205,7 +206,7 @@ public class CornerCropView extends View {
 
     private void pushUndo() {
         if (displayBitmap == null) return;
-        if (undoStack.size() >= 10) {
+        if (undoStack.size() >= MAX_UNDO_STEPS) {
             Bitmap oldest = undoStack.removeLast();
             if (oldest != null) oldest.recycle();
         }

@@ -33,6 +33,8 @@ public final class OcrEngine {
                 this.api.recycle();
                 throw new IOException("Tesseract init failed for: " + effectiveLang);
             }
+            this.api.setVariable("user_defined_dpi", "300");
+            this.api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO);
         }
 
         public List<OcrWord> recognizeWords(Bitmap bitmap) {

@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 import com.vezir.docstudio.BuildConfig;
+import com.vezir.docstudio.engine.LogSanitizer;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -77,16 +78,17 @@ public final class ErrorLogStore {
             String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
             StringWriter sw = new StringWriter();
             error.printStackTrace(new PrintWriter(sw));
-            String trace = sw.toString();
+            String trace = LogSanitizer.sanitizePaths(sw.toString());
             if (trace.length() > MAX_TRACE_CHARS) {
                 trace = trace.substring(0, MAX_TRACE_CHARS) + "\n... (truncated)";
             }
 
+            String safeErr = LogSanitizer.sanitizePaths(formatShortError(error));
             String entry = "[" + time + "] " + operation + "\n"
                     + "App: " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n"
                     + "Device: " + Build.MANUFACTURER + " " + Build.MODEL
                     + " | Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")\n"
-                    + "Error: " + formatShortError(error) + "\n"
+                    + "Error: " + safeErr + "\n"
                     + trace.trim();
 
             List<String> entries = loadEntries(ctx);

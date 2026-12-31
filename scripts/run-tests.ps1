@@ -41,6 +41,7 @@ try {
         'com.vezir.docstudio.engine.SessionCodecTest',
         'com.vezir.docstudio.engine.ToneAdjusterTest',
         'com.vezir.docstudio.engine.TessdataIntegrityTest',
+        'com.vezir.docstudio.engine.LogSanitizerTest',
         'com.vezir.docstudio.ui.editor.EditorSessionStateTest'
     )
     java -cp "$tmp;$junitJar;$hamJar" org.junit.runner.JUnitCore @classes
