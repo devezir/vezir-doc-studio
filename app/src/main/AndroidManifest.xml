@@ -71,7 +71,7 @@
 
         <provider
             android:name=".data.TempImageProvider"
-            android:authorities="com.vezir.docstudio.tempprovider"
+            android:authorities="${applicationId}.tempprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
 

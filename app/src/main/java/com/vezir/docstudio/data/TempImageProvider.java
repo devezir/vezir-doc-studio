@@ -5,6 +5,7 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import com.vezir.docstudio.BuildConfig;
 import java.io.File;
 import java.io.FileNotFoundException;
 
@@ -14,7 +15,7 @@ import java.io.FileNotFoundException;
  */
 public class TempImageProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.vezir.docstudio.tempprovider";
+    public static final String AUTHORITY = BuildConfig.APPLICATION_ID + ".tempprovider";
 
     @Override
     public boolean onCreate() {
