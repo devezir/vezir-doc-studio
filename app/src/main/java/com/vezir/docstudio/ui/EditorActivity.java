@@ -7,16 +7,21 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 import com.tom_roush.pdfbox.pdmodel.PDDocument;
 import com.vezir.docstudio.R;
@@ -33,6 +38,7 @@ import com.vezir.docstudio.engine.OcrEngine;
 import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.engine.PerspectiveWarper;
 import com.vezir.docstudio.engine.TessdataManager;
+import com.vezir.docstudio.engine.ToneAdjuster;
 import com.vezir.docstudio.model.CornerPoint;
 import com.vezir.docstudio.model.FilterMode;
 import com.vezir.docstudio.model.OcrWord;
@@ -122,7 +128,7 @@ public class EditorActivity extends Activity {
         Button backBtn = UiKit.makeCompactButton(this, "✕", false);
         backBtn.setMinWidth(ThemeHelper.dp(this, 44));
         backBtn.setMinimumWidth(ThemeHelper.dp(this, 44));
-        backBtn.setOnClickListener(v -> finish());
+        backBtn.setOnClickListener(v -> confirmLeaveIfDirty(this::finish));
         top.addView(backBtn);
 
         View topSpacer = new View(this);
@@ -130,7 +136,7 @@ public class EditorActivity extends Activity {
         top.addView(topSpacer);
 
         Button saveBtn = UiKit.makeCompactButton(this, getString(R.string.btn_save), true);
-        saveBtn.setOnClickListener(v -> savePage());
+        saveBtn.setOnClickListener(v -> savePage(null));
         top.addView(saveBtn);
         root.addView(top);
 
@@ -216,7 +222,11 @@ public class EditorActivity extends Activity {
         addTool(tools, getString(R.string.btn_apply_bw), v -> applyFilterPreview(FilterMode.BW_ADAPTIVE));
         addTool(tools, getString(R.string.btn_apply_orig), v -> applyFilterPreview(FilterMode.ORIGINAL));
         if (advancedTools) {
+            addTool(tools, getString(R.string.btn_tone_adjust), v -> showToneAdjustDialog());
             addTool(tools, getString(R.string.btn_view_text), v -> extractAndShowPageText());
+        }
+        if (AppPrefs.isModuleEnabled(this, StudioModule.SIGNATURE_DRAW)) {
+            addTool(tools, getString(R.string.btn_add_signature), v -> showSignatureDialog());
         }
 
         scroll.addView(tools);
@@ -236,12 +246,44 @@ public class EditorActivity extends Activity {
         bar.addView(b);
     }
 
+    @Override
+    public void onBackPressed() {
+        confirmLeaveIfDirty(super::onBackPressed);
+    }
+
+    private boolean hasUnsavedChanges() {
+        List<PageItem> pages = StudioSession.get().getPages();
+        FilterMode savedFilter = (pageIndex >= 0 && pageIndex < pages.size())
+                ? pages.get(pageIndex).filterMode : FilterMode.ORIGINAL;
+        return rasterDirty
+                || geometryDirty
+                || editorRotatedDeg != 0
+                || (cropView != null && cropView.hasModifiedCorners())
+                || pendingFilterMode != savedFilter;
+    }
+
+    private void confirmLeaveIfDirty(final Runnable onProceed) {
+        if (!hasUnsavedChanges()) {
+            onProceed.run();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.editor_unsaved_title)
+                .setMessage(R.string.editor_unsaved_msg)
+                .setPositiveButton(R.string.btn_save, (d, w) -> savePage(onProceed))
+                .setNeutralButton(R.string.btn_discard, (d, w) -> onProceed.run())
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
+    }
+
     private void navigate(int delta) {
-        int total = StudioSession.get().getPages().size();
-        int next = pageIndex + delta;
+        final int total = StudioSession.get().getPages().size();
+        final int next = pageIndex + delta;
         if (next >= 0 && next < total) {
-            pageIndex = next;
-            loadCurrentPage();
+            confirmLeaveIfDirty(() -> {
+                pageIndex = next;
+                loadCurrentPage();
+            });
         }
     }
 
@@ -536,9 +578,175 @@ public class EditorActivity extends Activity {
         });
     }
 
-    private void savePage() {
+    private void showToneAdjustDialog() {
+        snapshotCleanIfShowing();
+        Bitmap clean = getCleanSource();
+        if (clean == null) return;
+
+        int pad = ThemeHelper.dp(this, 16);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad / 2);
+
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.HORIZONTAL);
+        TextView darkTv = UiKit.makeText(this, getString(R.string.tone_darker), 12f, true);
+        darkTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labels.addView(darkTv);
+        TextView lightTv = UiKit.makeText(this, getString(R.string.tone_lighter), 12f, true);
+        labels.addView(lightTv);
+        box.addView(labels);
+
+        final SeekBar bar = new SeekBar(this);
+        bar.setMax(60);
+        bar.setProgress(30);
+        box.addView(bar);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.tone_dialog_title)
+                .setView(box)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_apply, (d, w) -> {
+                    final int delta = bar.getProgress() - 30;
+                    if (delta == 0) return;
+                    final Bitmap srcCopy = getCleanSource().copy(Bitmap.Config.ARGB_8888, true);
+                    statusText.setText(getString(R.string.status_analyzing));
+                    executor.execute(() -> {
+                        int cw = srcCopy.getWidth();
+                        int ch = srcCopy.getHeight();
+                        int[] pixels = new int[cw * ch];
+                        srcCopy.getPixels(pixels, 0, cw, 0, 0, cw, ch);
+                        ToneAdjuster.applyBrightnessContrastInPlace(pixels, cw, ch, delta);
+                        srcCopy.setPixels(pixels, 0, cw, 0, 0, cw, ch);
+                        mainHandler.post(() -> {
+                            recycleSafe(cleanWorkingBitmap);
+                            cleanWorkingBitmap = srcCopy;
+                            previewFilterShowing = false;
+                            rasterDirty = true;
+                            cropView.setBitmap(srcCopy, cropView.getCorners());
+                            if (pendingFilterMode != FilterMode.ORIGINAL) {
+                                showFilterPreviewAsync(pendingFilterMode, getString(R.string.status_tone_applied));
+                            } else {
+                                statusText.setText(getString(R.string.status_tone_applied));
+                            }
+                        });
+                    });
+                })
+                .show();
+    }
+
+    private void showSignatureDialog() {
+        snapshotCleanIfShowing();
+        if (getCleanSource() == null) return;
+
+        int pad = ThemeHelper.dp(this, 12);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad / 2);
+
+        final SignaturePadView padView = new SignaturePadView(this);
+        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ThemeHelper.dp(this, 170));
+        padView.setLayoutParams(pvLp);
+        padView.setBackground(UiKit.roundedBg(
+                Color.WHITE,
+                ThemeHelper.resolveColor(this, R.attr.dsCardBorderColor),
+                ThemeHelper.dp(this, 6), ThemeHelper.dp(this, 1)));
+        box.addView(padView);
+
+        LinearLayout inkRow = new LinearLayout(this);
+        inkRow.setOrientation(LinearLayout.HORIZONTAL);
+        inkRow.setPadding(0, ThemeHelper.dp(this, 8), 0, ThemeHelper.dp(this, 4));
+        Button blackBtn = UiKit.makeCompactButton(this, getString(R.string.sig_ink_black), false);
+        LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bLp.setMarginEnd(ThemeHelper.dp(this, 6));
+        blackBtn.setLayoutParams(bLp);
+        blackBtn.setOnClickListener(v -> padView.setInkColor(Color.BLACK));
+        inkRow.addView(blackBtn);
+
+        Button navyBtn = UiKit.makeCompactButton(this, getString(R.string.sig_ink_navy), false);
+        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nLp.setMarginEnd(ThemeHelper.dp(this, 6));
+        navyBtn.setLayoutParams(nLp);
+        navyBtn.setOnClickListener(v -> padView.setInkColor(0xFF102A6B));
+        inkRow.addView(navyBtn);
+
+        Button clearBtn = UiKit.makeCompactButton(this, getString(R.string.btn_clear_signature), false);
+        clearBtn.setOnClickListener(v -> padView.clear());
+        inkRow.addView(clearBtn);
+        box.addView(inkRow);
+
+        final Spinner posSpinner = new Spinner(this);
+        posSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{
+                        getString(R.string.sig_pos_bottom_right),
+                        getString(R.string.sig_pos_bottom_left),
+                        getString(R.string.sig_pos_bottom_center)
+                }));
+        box.addView(posSpinner);
+
+        final Spinner sizeSpinner = new Spinner(this);
+        sizeSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item,
+                new String[]{
+                        getString(R.string.sig_size_small),
+                        getString(R.string.sig_size_medium),
+                        getString(R.string.sig_size_large)
+                }));
+        sizeSpinner.setSelection(1);
+        box.addView(sizeSpinner);
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.signature_dialog_title)
+                .setView(box)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_apply, (d, w) -> {
+                    Bitmap sig = padView.renderCroppedBitmap();
+                    if (sig == null) return;
+                    Bitmap base = getCleanSource();
+                    if (base == null) {
+                        sig.recycle();
+                        return;
+                    }
+                    Bitmap merged = base.copy(Bitmap.Config.ARGB_8888, true);
+                    Canvas c = new Canvas(merged);
+                    int sizeIdx = sizeSpinner.getSelectedItemPosition();
+                    float frac = sizeIdx == 0 ? 0.22f : (sizeIdx == 2 ? 0.44f : 0.32f);
+                    float targetW = merged.getWidth() * frac;
+                    float targetH = targetW * ((float) sig.getHeight() / Math.max(1, sig.getWidth()));
+                    float marginX = merged.getWidth() * 0.06f;
+                    float marginY = merged.getHeight() * 0.05f;
+                    int posIdx = posSpinner.getSelectedItemPosition();
+                    float left;
+                    if (posIdx == 1) left = marginX;
+                    else if (posIdx == 2) left = (merged.getWidth() - targetW) * 0.5f;
+                    else left = merged.getWidth() - targetW - marginX;
+                    float top = Math.max(marginY, merged.getHeight() - targetH - marginY);
+                    c.drawBitmap(sig, null,
+                            new android.graphics.RectF(left, top, left + targetW, top + targetH), null);
+                    sig.recycle();
+
+                    recycleSafe(cleanWorkingBitmap);
+                    cleanWorkingBitmap = merged;
+                    previewFilterShowing = false;
+                    rasterDirty = true;
+                    cropView.setBitmap(merged, cropView.getCorners());
+                    if (pendingFilterMode != FilterMode.ORIGINAL) {
+                        showFilterPreviewAsync(pendingFilterMode, getString(R.string.status_signature_added));
+                    } else {
+                        statusText.setText(getString(R.string.status_signature_added));
+                    }
+                })
+                .show();
+    }
+
+    private void savePage(final Runnable onSaved) {
         List<PageItem> pages = StudioSession.get().getPages();
-        if (pageIndex < 0 || pageIndex >= pages.size()) return;
+        if (pageIndex < 0 || pageIndex >= pages.size()) {
+            if (onSaved != null) onSaved.run();
+            return;
+        }
         final PageItem page = pages.get(pageIndex);
         page.filterMode = pendingFilterMode;
 
@@ -554,12 +762,16 @@ public class EditorActivity extends Activity {
             }
             page.corners = null;
             statusText.setText(getString(R.string.status_saved));
+            if (onSaved != null) onSaved.run();
             return;
         }
 
         snapshotCleanIfShowing();
         Bitmap clean = getCleanSource();
-        if (clean == null) return;
+        if (clean == null) {
+            if (onSaved != null) onSaved.run();
+            return;
+        }
         final Bitmap toProcess = clean.copy(Bitmap.Config.ARGB_8888, false);
         statusText.setText(getString(R.string.status_analyzing));
 
@@ -604,6 +816,10 @@ public class EditorActivity extends Activity {
                     editorRotatedDeg = 0;
                     previewFilterShowing = false;
                     cropView.setBitmap(savedSnap, null);
+                    if (onSaved != null) {
+                        onSaved.run();
+                        return;
+                    }
                     if (pendingFilterMode != FilterMode.ORIGINAL) {
                         showFilterPreviewAsync(pendingFilterMode, getString(R.string.status_saved));
                     } else {

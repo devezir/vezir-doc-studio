@@ -20,7 +20,7 @@ public class StudioModuleFilterTest {
 
     @Test
     public void allModulesDefaultToDisabledForCleanStart() {
-        assertEquals(8, StudioModule.values().length);
+        assertEquals(9, StudioModule.values().length);
         for (StudioModule m : StudioModule.values()) {
             assertFalse("Module should default OFF: " + m.name(), m.defaultEnabled);
         }
@@ -43,7 +43,8 @@ public class StudioModuleFilterTest {
                 true,
                 true,
                 true,
-                4
+                4,
+                55
         );
 
         ExportOptions maskedOff = ExportOptions.applyModuleMask(raw, false, false, false, false, false, false);
@@ -51,6 +52,7 @@ public class StudioModuleFilterTest {
         assertFalse(maskedOff.pageResizeEnabled);
         assertEquals(1, maskedOff.nupMode);
         assertEquals(300, maskedOff.targetDpi);
+        assertEquals(90, maskedOff.jpegQuality);
         assertNull(maskedOff.watermarkText);
         assertFalse(maskedOff.addPageNumbers);
         assertNull(maskedOff.pdfPassword);
@@ -66,6 +68,7 @@ public class StudioModuleFilterTest {
         assertTrue(maskedOn.pageResizeEnabled);
         assertEquals(4, maskedOn.nupMode);
         assertEquals(150, maskedOn.targetDpi);
+        assertEquals(55, maskedOn.jpegQuality);
         assertEquals("CONFIDENTIAL", maskedOn.watermarkText);
         assertTrue(maskedOn.addPageNumbers);
         assertEquals("secret", maskedOn.pdfPassword);

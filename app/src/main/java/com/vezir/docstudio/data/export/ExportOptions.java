@@ -25,19 +25,20 @@ public final class ExportOptions {
     public final boolean stripMetadata;
     public final boolean pageResizeEnabled;
     public final int nupMode;
+    public final int jpegQuality;
 
     public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
                          OcrAction overrideOcr, boolean skipDigitalTextOnOcr,
                          String ocrLangSpec) {
         this(overrideFilter, overrideSize, overrideOcr, skipDigitalTextOnOcr,
-                ocrLangSpec, null, null, 300, null, false, null, false, false, true, 1);
+                ocrLangSpec, null, null, 300, null, false, null, false, false, true, 1, 90);
     }
 
     public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
                          OcrAction overrideOcr, boolean skipDigitalTextOnOcr,
                          String ocrLangSpec, String pdfPassword, AtomicBoolean cancelled) {
         this(overrideFilter, overrideSize, overrideOcr, skipDigitalTextOnOcr,
-                ocrLangSpec, pdfPassword, cancelled, 300, null, false, null, false, false, true, 1);
+                ocrLangSpec, pdfPassword, cancelled, 300, null, false, null, false, false, true, 1, 90);
     }
 
     public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
@@ -47,7 +48,7 @@ public final class ExportOptions {
                          String fileNamePrefix, boolean addDatePrefix) {
         this(overrideFilter, overrideSize, overrideOcr, skipDigitalTextOnOcr,
                 ocrLangSpec, pdfPassword, cancelled, targetDpi, watermarkText,
-                addPageNumbers, fileNamePrefix, addDatePrefix, false, true, 1);
+                addPageNumbers, fileNamePrefix, addDatePrefix, false, true, 1, 90);
     }
 
     public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
@@ -57,7 +58,7 @@ public final class ExportOptions {
                          String fileNamePrefix, boolean addDatePrefix, boolean stripMetadata) {
         this(overrideFilter, overrideSize, overrideOcr, skipDigitalTextOnOcr,
                 ocrLangSpec, pdfPassword, cancelled, targetDpi, watermarkText,
-                addPageNumbers, fileNamePrefix, addDatePrefix, stripMetadata, true, 1);
+                addPageNumbers, fileNamePrefix, addDatePrefix, stripMetadata, true, 1, 90);
     }
 
     public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
@@ -66,6 +67,18 @@ public final class ExportOptions {
                          int targetDpi, String watermarkText, boolean addPageNumbers,
                          String fileNamePrefix, boolean addDatePrefix, boolean stripMetadata,
                          boolean pageResizeEnabled, int nupMode) {
+        this(overrideFilter, overrideSize, overrideOcr, skipDigitalTextOnOcr,
+                ocrLangSpec, pdfPassword, cancelled, targetDpi, watermarkText,
+                addPageNumbers, fileNamePrefix, addDatePrefix, stripMetadata,
+                pageResizeEnabled, nupMode, 90);
+    }
+
+    public ExportOptions(FilterMode overrideFilter, PageSizeSpec overrideSize,
+                         OcrAction overrideOcr, boolean skipDigitalTextOnOcr,
+                         String ocrLangSpec, String pdfPassword, AtomicBoolean cancelled,
+                         int targetDpi, String watermarkText, boolean addPageNumbers,
+                         String fileNamePrefix, boolean addDatePrefix, boolean stripMetadata,
+                         boolean pageResizeEnabled, int nupMode, int jpegQuality) {
         this.overrideFilter = overrideFilter;
         this.overrideSize = overrideSize;
         this.overrideOcr = overrideOcr;
@@ -84,6 +97,7 @@ public final class ExportOptions {
         this.stripMetadata = stripMetadata;
         this.pageResizeEnabled = pageResizeEnabled;
         this.nupMode = normalizeNup(nupMode);
+        this.jpegQuality = normalizeQuality(jpegQuality);
     }
 
     /**
@@ -121,7 +135,8 @@ public final class ExportOptions {
                 batchNaming && raw.addDatePrefix,
                 pdfPrivacy && raw.stripMetadata,
                 pageResize,
-                nupLayout ? normalizeNup(raw.nupMode) : 1
+                nupLayout ? normalizeNup(raw.nupMode) : 1,
+                dpiControl ? normalizeQuality(raw.jpegQuality) : 90
         );
     }
 
@@ -137,6 +152,12 @@ public final class ExportOptions {
             return nup;
         }
         return 1;
+    }
+
+    public static int normalizeQuality(int quality) {
+        if (quality <= 55) return 55;
+        if (quality <= 75) return 75;
+        return 90;
     }
 
     public boolean isCancelled() {

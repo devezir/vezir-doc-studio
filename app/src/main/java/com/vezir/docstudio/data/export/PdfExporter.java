@@ -27,6 +27,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * PDF disa aktarma motoru: vektor kopyalama/boyutlandirma, raster filtreleme,
@@ -68,112 +72,193 @@ public final class PdfExporter {
                                        List<PageItem> pages, ExportOptions opts,
                                        ProgressListener listener) throws IOException {
         int total = pages.size();
-        for (int i = 0; i < total; i++) {
-            if (opts.isCancelled()) {
-                throw new ExportCancelledException();
-            }
-            PageItem page = pages.get(i);
-            SourceFile sf = StudioSession.get().findFileById(page.sourceFileId);
-            if (sf == null) continue;
+        boolean usePrefetch = shouldPrefetchForOcr(pages, opts);
+        ExecutorService prefetchExec = usePrefetch ? Executors.newSingleThreadExecutor() : null;
+        int prefetchedIndex = -1;
+        Future<Bitmap> prefetchedFuture = null;
+        float jpegQ = Math.max(0.45f, Math.min(0.95f, opts.jpegQuality / 100f));
 
-            if (sf.isPdf && !sf.textAnalysisComplete) {
-                PDDocument srcDoc = res.getOrOpenPdf(ctx, sf);
-                PdfRenderEngine.ensurePageTextKindAnalyzed(srcDoc, sf, page);
-            }
+        try {
+            for (int i = 0; i < total; i++) {
+                if (opts.isCancelled()) {
+                    throw new ExportCancelledException();
+                }
+                PageItem page = pages.get(i);
+                SourceFile sf = StudioSession.get().findFileById(page.sourceFileId);
+                if (sf == null) continue;
 
-            FilterMode mode = opts.overrideFilter != null ? opts.overrideFilter : page.filterMode;
-            OcrAction ocrAct = OcrPolicy.resolveEffectiveOcr(
-                    page.textLayerKind, page.ocrAction, opts.overrideOcr,
-                    opts.skipDigitalTextOnOcr, page.geometryModified);
+                if (sf.isPdf && !sf.textAnalysisComplete) {
+                    PDDocument srcDoc = res.getOrOpenPdf(ctx, sf);
+                    PdfRenderEngine.ensurePageTextKindAnalyzed(srcDoc, sf, page);
+                }
 
-            float[] targetPt = page.resolveTargetSizePt(opts.overrideSize, opts.pageResizeEnabled);
-            float targetW = targetPt[0];
-            float targetH = targetPt[1];
-            boolean sizeChanged = opts.pageResizeEnabled
-                    && (opts.overrideSize != null || page.targetSize != null);
-            PdfExportEngine.OverlaySpec overlay = new PdfExportEngine.OverlaySpec(
-                    opts.watermarkText, i + 1, total, opts.addPageNumbers);
+                FilterMode mode = opts.overrideFilter != null ? opts.overrideFilter : page.filterMode;
+                OcrAction ocrAct = OcrPolicy.resolveEffectiveOcr(
+                        page.textLayerKind, page.ocrAction, opts.overrideOcr,
+                        opts.skipDigitalTextOnOcr, page.geometryModified);
 
-            // Vektor PDF yolu: duzenlenmemis PDF sayfasi + Orijinal filtre
-            if (sf.isPdf && !page.isEditedRaster() && mode == FilterMode.ORIGINAL) {
-                PDDocument srcDoc = res.getOrOpenPdf(ctx, sf);
-                int idx0 = Math.max(0, page.pageIndex1Based - 1);
-                boolean stripInvisible = (ocrAct == OcrAction.REMOVE_OCR || ocrAct == OcrAction.RE_OCR);
-                List<OcrWord> newWords = null;
+                float[] targetPt = page.resolveTargetSizePt(opts.overrideSize, opts.pageResizeEnabled);
+                float targetW = targetPt[0];
+                float targetH = targetPt[1];
+                boolean sizeChanged = opts.pageResizeEnabled
+                        && (opts.overrideSize != null || page.targetSize != null);
+                PdfExportEngine.OverlaySpec overlay = new PdfExportEngine.OverlaySpec(
+                        opts.watermarkText, i + 1, total, opts.addPageNumbers);
 
-                if (ocrAct == OcrAction.RE_OCR) {
-                    if (listener != null) listener.onProgress(i + 1, total, true);
-                    int ocrDpi = Math.max(200, opts.targetDpi);
-                    PdfRenderEngine.RenderedPage rp;
-                    try {
-                        rp = PdfRenderEngine.renderPageAtDpi(
-                                ctx, Uri.parse(sf.uriString), idx0, ocrDpi, sf.pdfPassword);
-                    } catch (InvalidPasswordException e) {
-                        throw new SourcePasswordRequiredException(sf.id, sf.displayName, e);
+                // Vektor PDF yolu: duzenlenmemis PDF sayfasi + Orijinal filtre
+                if (sf.isPdf && !page.isEditedRaster() && mode == FilterMode.ORIGINAL) {
+                    discardPrefetched(prefetchedFuture);
+                    prefetchedFuture = null;
+                    prefetchedIndex = -1;
+
+                    PDDocument srcDoc = res.getOrOpenPdf(ctx, sf);
+                    int idx0 = Math.max(0, page.pageIndex1Based - 1);
+                    boolean stripInvisible = (ocrAct == OcrAction.REMOVE_OCR || ocrAct == OcrAction.RE_OCR);
+                    List<OcrWord> newWords = null;
+
+                    if (ocrAct == OcrAction.RE_OCR) {
+                        if (listener != null) listener.onProgress(i + 1, total, true);
+                        int ocrDpi = Math.max(200, opts.targetDpi);
+                        PdfRenderEngine.RenderedPage rp;
+                        try {
+                            rp = PdfRenderEngine.renderPageAtDpi(
+                                    ctx, Uri.parse(sf.uriString), idx0, ocrDpi, sf.pdfPassword);
+                        } catch (InvalidPasswordException e) {
+                            throw new SourcePasswordRequiredException(sf.id, sf.displayName, e);
+                        }
+                        Bitmap ocrBmp = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
+                        if (ocrBmp != rp.bitmap) rp.bitmap.recycle();
+                        try {
+                            OcrEngine.Session ocr = res.getOrOpenOcr(ctx, opts.ocrLangSpec);
+                            newWords = ocr.recognizeWords(ocrBmp);
+                        } finally {
+                            ocrBmp.recycle();
+                        }
+                    } else {
+                        if (listener != null) listener.onProgress(i + 1, total, false);
                     }
-                    Bitmap ocrBmp = BitmapFilterUtils.rotateIfNeeded(rp.bitmap, page.rotationDegrees);
-                    if (ocrBmp != rp.bitmap) rp.bitmap.recycle();
+
+                    PdfExportEngine.appendVectorPage(outDoc, srcDoc, idx0, page.rotationDegrees,
+                            targetW, targetH, sizeChanged, stripInvisible, newWords, fonts, overlay);
+                    continue;
+                }
+
+                // Raster PDF yolu (filtreli, duzenlenmis, gorsel veya TIFF)
+                if (listener != null) listener.onProgress(i + 1, total, false);
+                Bitmap raw;
+                if (prefetchedIndex == i && prefetchedFuture != null) {
                     try {
-                        OcrEngine.Session ocr = res.getOrOpenOcr(ctx, opts.ocrLangSpec);
-                        newWords = ocr.recognizeWords(ocrBmp);
+                        raw = prefetchedFuture.get();
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new ExportCancelledException();
+                    } catch (ExecutionException ee) {
+                        Throwable cause = ee.getCause();
+                        if (cause instanceof SourcePasswordRequiredException) {
+                            throw (SourcePasswordRequiredException) cause;
+                        }
+                        if (cause instanceof IOException) {
+                            throw (IOException) cause;
+                        }
+                        throw new IOException("Prefetch failed", cause);
                     } finally {
-                        ocrBmp.recycle();
+                        prefetchedFuture = null;
+                        prefetchedIndex = -1;
                     }
                 } else {
-                    if (listener != null) listener.onProgress(i + 1, total, false);
+                    discardPrefetched(prefetchedFuture);
+                    prefetchedFuture = null;
+                    prefetchedIndex = -1;
+                    raw = ExportResources.loadBaseBitmap(ctx, sf, page);
                 }
 
-                PdfExportEngine.appendVectorPage(outDoc, srcDoc, idx0, page.rotationDegrees,
-                        targetW, targetH, sizeChanged, stripInvisible, newWords, fonts, overlay);
-                continue;
-            }
-
-            // Raster PDF yolu (filtreli, duzenlenmis, gorsel veya TIFF)
-            if (listener != null) listener.onProgress(i + 1, total, false);
-            Bitmap raw = ExportResources.loadBaseBitmap(ctx, sf, page);
-            if (raw == null) continue;
-
-            Bitmap fittedBmp = raw;
-            PageGeometry.FitRect fitPt = PageGeometry.computeFit(
-                    raw.getWidth(), raw.getHeight(), targetW, targetH);
-            try {
-                if (sizeChanged || !sf.isPdf || page.isEditedRaster() || opts.targetDpi != 300) {
-                    BitmapFilterUtils.FittedBitmap fitted = BitmapFilterUtils.fitBitmapToTarget(
-                            raw, targetW, targetH, opts.targetDpi, BitmapFilterUtils.DEFAULT_MAX_PIXELS);
-                    fittedBmp = fitted.bitmap;
-                    fitPt = new PageGeometry.FitRect(0f, 0f, targetW, targetH, 1f);
+                // Sonraki raster sayfayi mevcut OCR islemiyle eszamanli hazirla (1 sayfa kuyruk)
+                if (prefetchExec != null && i + 1 < total) {
+                    final PageItem nextPage = pages.get(i + 1);
+                    final SourceFile nextSf = StudioSession.get().findFileById(nextPage.sourceFileId);
+                    if (nextSf != null) {
+                        FilterMode nextMode = opts.overrideFilter != null ? opts.overrideFilter : nextPage.filterMode;
+                        boolean nextIsVector = nextSf.isPdf && !nextPage.isEditedRaster() && nextMode == FilterMode.ORIGINAL;
+                        if (!nextIsVector) {
+                            prefetchedIndex = i + 1;
+                            prefetchedFuture = prefetchExec.submit(
+                                    () -> ExportResources.loadBaseBitmap(ctx, nextSf, nextPage));
+                        }
+                    }
                 }
 
-                List<OcrWord> words = resolveRasterWords(ctx, res, sf, page, ocrAct, opts, fittedBmp, i + 1, total, listener);
-                if (ocrAct == OcrAction.KEEP && sf.isPdf && !page.geometryModified
-                        && page.textLayerKind != TextLayerKind.NONE && sizeChanged) {
-                    fitPt = PageGeometry.computeFit(
-                            page.getEffectiveSourceWidthPt(), page.getEffectiveSourceHeightPt(),
-                            targetW, targetH);
-                }
+                if (raw == null) continue;
 
-                if (mode == FilterMode.FAX_300DPI_G4) {
-                    byte[] g4 = BitmapFilterUtils.encodeBitmapToCcittG4(fittedBmp);
-                    PdfExportEngine.appendCcittG4Page(outDoc, g4,
-                            fittedBmp.getWidth(), fittedBmp.getHeight(),
-                            targetW, targetH, words, fitPt, fonts, overlay);
-                } else if (mode == FilterMode.MAGIC_COLOR || mode == FilterMode.BW_ADAPTIVE) {
-                    Bitmap filtered = BitmapFilterUtils.applyFilterCopy(fittedBmp, mode);
-                    try {
+                Bitmap fittedBmp = raw;
+                PageGeometry.FitRect fitPt = PageGeometry.computeFit(
+                        raw.getWidth(), raw.getHeight(), targetW, targetH);
+                try {
+                    if (sizeChanged || !sf.isPdf || page.isEditedRaster() || opts.targetDpi != 300) {
+                        BitmapFilterUtils.FittedBitmap fitted = BitmapFilterUtils.fitBitmapToTarget(
+                                raw, targetW, targetH, opts.targetDpi, BitmapFilterUtils.DEFAULT_MAX_PIXELS);
+                        fittedBmp = fitted.bitmap;
+                        fitPt = new PageGeometry.FitRect(0f, 0f, targetW, targetH, 1f);
+                    }
+
+                    List<OcrWord> words = resolveRasterWords(ctx, res, sf, page, ocrAct, opts, fittedBmp, i + 1, total, listener);
+                    if (ocrAct == OcrAction.KEEP && sf.isPdf && !page.geometryModified
+                            && page.textLayerKind != TextLayerKind.NONE && sizeChanged) {
+                        fitPt = PageGeometry.computeFit(
+                                page.getEffectiveSourceWidthPt(), page.getEffectiveSourceHeightPt(),
+                                targetW, targetH);
+                    }
+
+                    if (mode == FilterMode.FAX_300DPI_G4) {
+                        byte[] g4 = BitmapFilterUtils.encodeBitmapToCcittG4(fittedBmp);
+                        PdfExportEngine.appendCcittG4Page(outDoc, g4,
+                                fittedBmp.getWidth(), fittedBmp.getHeight(),
+                                targetW, targetH, words, fitPt, fonts, overlay);
+                    } else if (mode == FilterMode.MAGIC_COLOR || mode == FilterMode.BW_ADAPTIVE) {
+                        Bitmap filtered = BitmapFilterUtils.applyFilterCopy(fittedBmp, mode);
+                        try {
+                            PdfExportEngine.appendRasterPageWithWords(
+                                    outDoc, filtered, targetW, targetH, jpegQ, words, fitPt, fonts, overlay);
+                        } finally {
+                            filtered.recycle();
+                        }
+                    } else {
                         PdfExportEngine.appendRasterPageWithWords(
-                                outDoc, filtered, targetW, targetH, 0.90f, words, fitPt, fonts, overlay);
-                    } finally {
-                        filtered.recycle();
+                                outDoc, fittedBmp, targetW, targetH, jpegQ, words, fitPt, fonts, overlay);
                     }
-                } else {
-                    float q = (opts.targetDpi <= 150) ? 0.78f : 0.90f;
-                    PdfExportEngine.appendRasterPageWithWords(
-                            outDoc, fittedBmp, targetW, targetH, q, words, fitPt, fonts, overlay);
+                } finally {
+                    if (fittedBmp != raw) fittedBmp.recycle();
+                    raw.recycle();
                 }
-            } finally {
-                if (fittedBmp != raw) fittedBmp.recycle();
-                raw.recycle();
             }
+        } finally {
+            discardPrefetched(prefetchedFuture);
+            if (prefetchExec != null) {
+                prefetchExec.shutdownNow();
+            }
+        }
+    }
+
+    private static boolean shouldPrefetchForOcr(List<PageItem> pages, ExportOptions opts) {
+        if (pages == null || pages.size() < 3) return false;
+        if (opts.overrideOcr == OcrAction.RE_OCR) return true;
+        for (PageItem p : pages) {
+            if (p.ocrAction == OcrAction.RE_OCR) return true;
+        }
+        return false;
+    }
+
+    private static void discardPrefetched(Future<Bitmap> future) {
+        if (future == null) return;
+        if (future.isDone()) {
+            try {
+                Bitmap b = future.get();
+                if (b != null && !b.isRecycled()) {
+                    b.recycle();
+                }
+            } catch (Exception ignored) {
+            }
+        } else {
+            future.cancel(true);
         }
     }
 
@@ -236,7 +321,8 @@ public final class PdfExporter {
                     slotBmp = fitted.bitmap;
 
                     List<OcrWord> words = resolveRasterWords(ctx, res, sf, page, ocrAct, opts, slotBmp, i + 1, total, listener);
-                    PDImageXObject imgObj = PdfExportEngine.createImageXObject(outDoc, slotBmp, mode, opts.targetDpi);
+                    PDImageXObject imgObj = PdfExportEngine.createImageXObject(
+                            outDoc, slotBmp, mode, opts.targetDpi, opts.jpegQuality);
                     entries.add(new PdfExportEngine.NupSlotEntry(imgObj, innerFit, words));
                 } finally {
                     if (slotBmp != raw) slotBmp.recycle();

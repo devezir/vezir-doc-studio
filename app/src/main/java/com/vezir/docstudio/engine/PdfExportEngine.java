@@ -384,20 +384,26 @@ public final class PdfExportEngine {
      */
     public static PDImageXObject createImageXObject(PDDocument doc, Bitmap bmp,
                                                     FilterMode mode, int targetDpi) throws IOException {
+        return createImageXObject(doc, bmp, mode, targetDpi, 90);
+    }
+
+    public static PDImageXObject createImageXObject(PDDocument doc, Bitmap bmp,
+                                                    FilterMode mode, int targetDpi,
+                                                    int jpegQuality) throws IOException {
         if (mode == FilterMode.FAX_300DPI_G4) {
             byte[] g4 = BitmapFilterUtils.encodeBitmapToCcittG4(bmp);
             COSStream cosStream = createCcittG4Stream(doc, g4, bmp.getWidth(), bmp.getHeight());
             return new PDImageXObject(new PDStream(cosStream), null);
         }
+        float q = Math.max(0.45f, Math.min(0.95f, jpegQuality / 100f));
         if (mode == FilterMode.MAGIC_COLOR || mode == FilterMode.BW_ADAPTIVE) {
             Bitmap filtered = BitmapFilterUtils.applyFilterCopy(bmp, mode);
             try {
-                return JPEGFactory.createFromImage(doc, filtered, 0.90f);
+                return JPEGFactory.createFromImage(doc, filtered, q);
             } finally {
                 filtered.recycle();
             }
         }
-        float q = (targetDpi <= 150) ? 0.78f : 0.90f;
         return JPEGFactory.createFromImage(doc, bmp, q);
     }
 

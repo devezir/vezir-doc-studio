@@ -10,12 +10,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -109,7 +107,7 @@ public class MainActivity extends Activity {
             if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
             setStatus(getString(R.string.status_export_done));
             if (!isFolder && targetUri != null) {
-                showExportDoneDialog(targetUri, format);
+                ExportUiHelper.showExportDoneDialog(MainActivity.this, targetUri, format, MainActivity.this::setStatus);
             }
         }
 
@@ -122,7 +120,15 @@ public class MainActivity extends Activity {
         @Override
         public void onPasswordRequired(String sourceFileId, String displayName) {
             if (exportProgressRow != null) exportProgressRow.setVisibility(View.GONE);
-            promptExportPassword(sourceFileId, displayName);
+            ExportUiHelper.promptExportPassword(
+                    MainActivity.this,
+                    sourceFileId,
+                    displayName,
+                    () -> {
+                        if (exportProgressBar != null) exportProgressBar.setProgress(0);
+                        if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
+                    },
+                    MainActivity.this::setStatus);
         }
 
         @Override
@@ -709,7 +715,7 @@ public class MainActivity extends Activity {
     }
 
     private void promptPdfPassword(final SourceFile sf) {
-        showPasswordDialog(sf.displayName, sf.displayName, pwd -> {
+        ExportUiHelper.showPasswordDialog(this, sf.displayName, sf.displayName, pwd -> {
             sf.pdfPassword = pwd;
             sf.passwordRequired = false;
             sf.status = SourceFile.Status.ANALYZING;
@@ -717,44 +723,6 @@ public class MainActivity extends Activity {
             setStatus(getString(R.string.status_analyzing));
             runImportAnalysis(sf, true, false);
         });
-    }
-
-    private void promptExportPassword(final String sourceFileId, final String displayName) {
-        final SourceFile sf = StudioSession.get().findFileById(sourceFileId);
-        if (sf == null) {
-            setStatus(getString(R.string.status_export_error, displayName));
-            return;
-        }
-        showPasswordDialog(getString(R.string.export_password_retry_msg, displayName), displayName, pwd -> {
-            sf.pdfPassword = pwd;
-            sf.passwordRequired = false;
-            if (exportProgressBar != null) exportProgressBar.setProgress(0);
-            if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
-            ExportRunner.get().retryLastExport(MainActivity.this);
-        });
-    }
-
-    private interface PasswordCallback {
-        void onSubmit(String password);
-    }
-
-    private void showPasswordDialog(String message, String fallbackName, PasswordCallback cb) {
-        final EditText input = new EditText(this);
-        input.setHint(R.string.pdf_password_hint);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        int pad = ThemeHelper.dp(this, 16);
-        LinearLayout box = new LinearLayout(this);
-        box.setPadding(pad, pad / 2, pad, 0);
-        box.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.pdf_password_prompt_title)
-                .setMessage(message != null ? message : fallbackName)
-                .setView(box)
-                .setNegativeButton(R.string.btn_cancel, null)
-                .setPositiveButton(R.string.btn_apply, (d, w) -> cb.onSubmit(input.getText().toString()))
-                .show();
     }
 
     private void runExport(final ExportFormat format, final Uri targetUri, final boolean isFolder) {
@@ -825,41 +793,10 @@ public class MainActivity extends Activity {
             }
         }
 
+        ExportUiHelper.requestNotificationsIfNeeded(this);
         if (exportProgressBar != null) exportProgressBar.setProgress(0);
         if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
         ExportRunner.get().startExport(this, pages, format, opts, targetUri, isFolder);
-    }
-
-    private void showExportDoneDialog(final Uri fileUri, final ExportFormat format) {
-        final String mime = (format == ExportFormat.TIFF_MULTIPAGE_G4)
-                ? "image/tiff"
-                : (format == ExportFormat.TXT_SINGLE ? "text/plain" : "application/pdf");
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.export_done_title)
-                .setMessage(R.string.status_export_done)
-                .setPositiveButton(R.string.btn_open_file, (d, w) -> {
-                    Intent view = new Intent(Intent.ACTION_VIEW);
-                    view.setDataAndType(fileUri, mime);
-                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    try {
-                        startActivity(view);
-                    } catch (Exception e) {
-                        setStatus(getString(R.string.status_no_app_to_open));
-                    }
-                })
-                .setNeutralButton(R.string.btn_share_file, (d, w) -> {
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType(mime);
-                    share.putExtra(Intent.EXTRA_STREAM, fileUri);
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    try {
-                        startActivity(Intent.createChooser(share, getString(R.string.btn_share_file)));
-                    } catch (Exception e) {
-                        setStatus(getString(R.string.status_no_app_to_open));
-                    }
-                })
-                .setNegativeButton(R.string.btn_close, null)
-                .show();
     }
 
     private void renderFileList() {

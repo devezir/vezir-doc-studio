@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -18,6 +19,7 @@ import com.vezir.docstudio.R;
 import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.ErrorLogStore;
 import com.vezir.docstudio.data.ThemeHelper;
+import com.vezir.docstudio.engine.TessdataManager;
 import com.vezir.docstudio.model.StudioModule;
 import com.vezir.docstudio.ui.UiKit;
 
@@ -38,6 +40,7 @@ public final class SettingsDialogs {
                                     final Runnable onModulesChanged) {
         final String[] items = new String[]{
                 activity.getString(R.string.settings_modules),
+                activity.getString(R.string.settings_ocr_langs),
                 activity.getString(R.string.theme_label),
                 activity.getString(R.string.error_log_title),
                 activity.getString(R.string.settings_about)
@@ -48,14 +51,75 @@ public final class SettingsDialogs {
                     if (which == 0) {
                         showModules(activity, onModulesChanged);
                     } else if (which == 1) {
-                        showTheme(activity);
+                        showOcrLanguages(activity, statusCb);
                     } else if (which == 2) {
+                        showTheme(activity);
+                    } else if (which == 3) {
                         showErrorLog(activity, statusCb);
                     } else {
                         showAbout(activity);
                     }
                 })
                 .setNegativeButton(R.string.btn_close, null)
+                .show();
+    }
+
+    public static void showOcrLanguages(final Activity activity, final StatusCallback statusCb) {
+        ScrollView sv = new ScrollView(activity);
+        int pad = ThemeHelper.dp(activity, 14);
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(pad, ThemeHelper.dp(activity, 8), pad, ThemeHelper.dp(activity, 8));
+
+        for (String lang : TessdataManager.getBundledLanguages()) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, ThemeHelper.dp(activity, 6), 0, ThemeHelper.dp(activity, 6));
+            TextView tv = UiKit.makeText(activity,
+                    lang.toUpperCase() + " — " + activity.getString(R.string.ocr_langs_bundled), 13.5f, false);
+            row.addView(tv);
+            list.addView(row);
+        }
+
+        for (final String lang : TessdataManager.getOptionalLanguages()) {
+            final boolean installed = TessdataManager.isLanguageInstalled(activity, lang);
+            final long size = installed ? TessdataManager.getLanguageSizeBytes(activity, lang) : 0L;
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, ThemeHelper.dp(activity, 6), 0, ThemeHelper.dp(activity, 6));
+
+            String label = installed
+                    ? lang.toUpperCase() + " — " + activity.getString(R.string.ocr_langs_installed, UiKit.formatSize(size))
+                    : lang.toUpperCase() + " — " + activity.getString(R.string.ocr_langs_not_installed);
+            TextView tv = UiKit.makeText(activity, label, 13.5f, !installed);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(tv);
+
+            if (installed) {
+                Button delBtn = UiKit.makeCompactButton(activity, activity.getString(R.string.btn_delete), false);
+                delBtn.setTextColor(ThemeHelper.resolveColor(activity, R.attr.dsDangerColor));
+                row.addView(delBtn);
+                delBtn.setOnClickListener(v -> {
+                    if (TessdataManager.deleteLanguage(activity, lang)) {
+                        if (statusCb != null) {
+                            statusCb.onStatus(activity.getString(R.string.status_ocr_lang_deleted, lang));
+                        }
+                        delBtn.setEnabled(false);
+                        tv.setText(lang.toUpperCase() + " — " + activity.getString(R.string.ocr_langs_not_installed));
+                    }
+                });
+            }
+            list.addView(row);
+        }
+
+        sv.addView(list);
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.settings_ocr_langs)
+                .setView(sv)
+                .setPositiveButton(R.string.btn_close, null)
                 .show();
     }
 
@@ -125,6 +189,7 @@ public final class SettingsDialogs {
             case QUICK_PRESETS: return R.string.mod_presets_title;
             case ADVANCED_TOOLS: return R.string.mod_advanced_tools_title;
             case NUP_LAYOUT: return R.string.mod_nup_title;
+            case SIGNATURE_DRAW: return R.string.mod_signature_title;
             default: return R.string.settings_modules;
         }
     }
@@ -139,6 +204,7 @@ public final class SettingsDialogs {
             case QUICK_PRESETS: return R.string.mod_presets_desc;
             case ADVANCED_TOOLS: return R.string.mod_advanced_tools_desc;
             case NUP_LAYOUT: return R.string.mod_nup_desc;
+            case SIGNATURE_DRAW: return R.string.mod_signature_desc;
             default: return R.string.modules_intro;
         }
     }

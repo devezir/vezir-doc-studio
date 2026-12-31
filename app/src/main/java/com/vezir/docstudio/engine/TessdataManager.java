@@ -18,9 +18,40 @@ import java.util.List;
 public final class TessdataManager {
 
     private static final String[] BUNDLED_LANGS = new String[]{"tur", "eng"};
+    private static final String[] OPTIONAL_LANGS = new String[]{"deu", "spa", "fra", "ara", "rus"};
     private static final String BASE_URL = "https://github.com/tesseract-ocr/tessdata_fast/raw/main/";
 
     private TessdataManager() {
+    }
+
+    public static String[] getBundledLanguages() {
+        return BUNDLED_LANGS.clone();
+    }
+
+    public static String[] getOptionalLanguages() {
+        return OPTIONAL_LANGS.clone();
+    }
+
+    public static boolean isLanguageInstalled(Context ctx, String langCode) {
+        if (langCode == null || langCode.trim().isEmpty()) return false;
+        String code = langCode.trim();
+        if (isBundled(code)) return true;
+        File f = new File(getTessdataDir(ctx), code + ".traineddata");
+        return TessdataIntegrity.verifyTrainedDataFile(f);
+    }
+
+    public static long getLanguageSizeBytes(Context ctx, String langCode) {
+        if (langCode == null || langCode.trim().isEmpty()) return 0L;
+        File f = new File(getTessdataDir(ctx), langCode.trim() + ".traineddata");
+        return f.exists() ? f.length() : 0L;
+    }
+
+    public static boolean deleteLanguage(Context ctx, String langCode) {
+        if (langCode == null || langCode.trim().isEmpty()) return false;
+        String code = langCode.trim();
+        if (isBundled(code)) return false;
+        File f = new File(getTessdataDir(ctx), code + ".traineddata");
+        return f.exists() && f.delete();
     }
 
     public static File getBaseDataDir(Context ctx) {
@@ -105,10 +136,10 @@ public final class TessdataManager {
                     fos.write(buf, 0, n);
                 }
             }
-            if (tmp.length() < 100_000L) {
+            if (!TessdataIntegrity.verifyTrainedDataFile(tmp)) {
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
-                throw new IOException("Downloaded file too small for " + langCode);
+                throw new IOException("Invalid tessdata archive for " + langCode);
             }
             if (!tmp.renameTo(target)) {
                 throw new IOException("Could not move downloaded tessdata for " + langCode);

@@ -88,7 +88,8 @@ public class PagesActivity extends Activity {
         public void onSuccess(Uri targetUri, ExportFormat format, boolean isFolder) {
             statusText.setText(getString(R.string.status_export_done));
             if (!isFolder && targetUri != null) {
-                showExportDoneDialog(targetUri, format);
+                ExportUiHelper.showExportDoneDialog(
+                        PagesActivity.this, targetUri, format, msg -> statusText.setText(msg));
             }
         }
 
@@ -99,7 +100,8 @@ public class PagesActivity extends Activity {
 
         @Override
         public void onPasswordRequired(String sourceFileId, String displayName) {
-            promptExportPassword(sourceFileId, displayName);
+            ExportUiHelper.promptExportPassword(
+                    PagesActivity.this, sourceFileId, displayName, null, msg -> statusText.setText(msg));
         }
 
         @Override
@@ -373,7 +375,8 @@ public class PagesActivity extends Activity {
                     false,
                     false,
                     AppPrefs.isModuleEnabled(this, StudioModule.PAGE_RESIZE),
-                    isPdf ? AppPrefs.getNupMode(this) : 1
+                    isPdf ? AppPrefs.getNupMode(this) : 1,
+                    AppPrefs.getJpegQuality(this)
             );
             ExportOptions opts = ExportOptions.applyModuleMask(
                     raw,
@@ -383,66 +386,9 @@ public class PagesActivity extends Activity {
                     AppPrefs.isModuleEnabled(this, StudioModule.PDF_PRIVACY),
                     AppPrefs.isModuleEnabled(this, StudioModule.BATCH_NAMING),
                     AppPrefs.isModuleEnabled(this, StudioModule.NUP_LAYOUT));
+            ExportUiHelper.requestNotificationsIfNeeded(this);
             ExportRunner.get().startExport(this, selected, fmt, opts, data.getData(), false);
         }
-    }
-
-    private void showExportDoneDialog(final Uri fileUri, final ExportFormat format) {
-        final String mime = (format == ExportFormat.TIFF_MULTIPAGE_G4) ? "image/tiff" : "application/pdf";
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.export_done_title)
-                .setMessage(R.string.status_export_done)
-                .setPositiveButton(R.string.btn_open_file, (d, w) -> {
-                    Intent view = new Intent(Intent.ACTION_VIEW);
-                    view.setDataAndType(fileUri, mime);
-                    view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    try {
-                        startActivity(view);
-                    } catch (Exception e) {
-                        statusText.setText(getString(R.string.status_no_app_to_open));
-                    }
-                })
-                .setNeutralButton(R.string.btn_share_file, (d, w) -> {
-                    Intent share = new Intent(Intent.ACTION_SEND);
-                    share.setType(mime);
-                    share.putExtra(Intent.EXTRA_STREAM, fileUri);
-                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    try {
-                        startActivity(Intent.createChooser(share, getString(R.string.btn_share_file)));
-                    } catch (Exception e) {
-                        statusText.setText(getString(R.string.status_no_app_to_open));
-                    }
-                })
-                .setNegativeButton(R.string.btn_close, null)
-                .show();
-    }
-
-    private void promptExportPassword(final String sourceFileId, final String displayName) {
-        final SourceFile sf = StudioSession.get().findFileById(sourceFileId);
-        if (sf == null) {
-            statusText.setText(getString(R.string.status_export_error, displayName));
-            return;
-        }
-        final EditText input = new EditText(this);
-        input.setHint(R.string.pdf_password_hint);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        int pad = ThemeHelper.dp(this, 16);
-        LinearLayout box = new LinearLayout(this);
-        box.setPadding(pad, pad / 2, pad, 0);
-        box.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.pdf_password_prompt_title)
-                .setMessage(getString(R.string.export_password_retry_msg, displayName))
-                .setView(box)
-                .setNegativeButton(R.string.btn_cancel, null)
-                .setPositiveButton(R.string.btn_apply, (d, w) -> {
-                    sf.pdfPassword = input.getText().toString();
-                    sf.passwordRequired = false;
-                    ExportRunner.get().retryLastExport(PagesActivity.this);
-                })
-                .show();
     }
 
     private void scanAndSelectBlankPages() {

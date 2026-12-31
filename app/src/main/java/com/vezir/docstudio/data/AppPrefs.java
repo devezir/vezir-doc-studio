@@ -24,6 +24,8 @@ public final class AppPrefs {
     private static final String KEY_ADD_PAGE_NUMBERS = "add_page_numbers";
     private static final String KEY_ADD_DATE_PREFIX = "add_date_prefix";
     private static final String KEY_NUP_MODE = "export_nup_mode";
+    private static final String KEY_NOTIF_PERM_ASKED = "notif_perm_asked";
+    private static final String KEY_JPEG_QUALITY = "export_jpeg_quality";
 
     private AppPrefs() {
     }
@@ -112,6 +114,26 @@ public final class AppPrefs {
     public static void setNupMode(Context ctx, int nup) {
         int safe = (nup == 2 || nup == 4) ? nup : 1;
         prefs(ctx).edit().putInt(KEY_NUP_MODE, safe).apply();
+    }
+
+    public static boolean hasRequestedNotifPerm(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_NOTIF_PERM_ASKED, false);
+    }
+
+    public static void setRequestedNotifPerm(Context ctx, boolean asked) {
+        prefs(ctx).edit().putBoolean(KEY_NOTIF_PERM_ASKED, asked).apply();
+    }
+
+    public static int getJpegQuality(Context ctx) {
+        int q = prefs(ctx).getInt(KEY_JPEG_QUALITY, 90);
+        if (q <= 55) return 55;
+        if (q <= 75) return 75;
+        return 90;
+    }
+
+    public static void setJpegQuality(Context ctx, int quality) {
+        int safe = (quality <= 55) ? 55 : (quality <= 75 ? 75 : 90);
+        prefs(ctx).edit().putInt(KEY_JPEG_QUALITY, safe).apply();
     }
 
     public static boolean isModuleEnabled(Context ctx, StudioModule module) {

@@ -69,7 +69,9 @@ public final class FileListRenderer {
                     ThemeHelper.resolveColor(ctx, R.attr.dsCardBorderColor),
                     ThemeHelper.dp(ctx, 8), ThemeHelper.dp(ctx, 1)));
 
-            TextView nameTv = UiKit.makeText(ctx, sf.displayName + " (" + UiKit.formatSize(sf.sizeBytes) + ")", 13.5f, false);
+            String lockPrefix = ((sf.pdfPassword != null && !sf.pdfPassword.isEmpty()) || sf.passwordRequired)
+                    ? "🔒 " : "";
+            TextView nameTv = UiKit.makeText(ctx, lockPrefix + sf.displayName + " (" + UiKit.formatSize(sf.sizeBytes) + ")", 13.5f, false);
             row.addView(nameTv);
 
             LinearLayout bottomRow = new LinearLayout(ctx);
@@ -135,6 +137,9 @@ public final class FileListRenderer {
             int shownPages = (!allPages.isEmpty() && remPages > 0) ? remPages : Math.max(1, sf.pageCount);
             int shownText = (!allPages.isEmpty() && remPages > 0) ? remTextPages : sf.textLayerPages.size();
             if (sf.isPdf) {
+                if (!sf.textAnalysisComplete) {
+                    return ctx.getString(R.string.file_meta_pages_scanning, shownPages);
+                }
                 return shownText > 0
                         ? ctx.getString(R.string.file_meta_pages_ocr, shownPages, shownText)
                         : ctx.getString(R.string.file_meta_pages_no_ocr, shownPages);

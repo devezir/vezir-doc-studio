@@ -18,7 +18,7 @@
 - **Kayıpsız Vektör PDF Birleştirme:** `PdfBox-Android` ile düzenlenmemiş PDF sayfalarını vektör kalitesini bozmadan kopyalar ve birleştirir.
 - **Otomatik Köşe Bulma & Perspektif Düzeltme:** `OpenCV` çoklu-hatlı 4 köşe tespiti, kenar ortasından paralel sürükleme, özel `Canvas` **2.5x büyüteç**, leke silici fırça ve geri al (`Undo`).
 - **Çok Sayfalı TIFF Okuma & Paylaşım:** Saf Java IFD okuyucu ve `OpenCV` (`libtiff`) ile tek/çok sayfalı TIFF açma ve doğrudan paylaşım menüsü (`image/tiff`).
-- **Katmanlı Çevrimdışı OCR (Tesseract):** `tur` ve `eng` hızlı dil paketleri (`tessdata_fast`) uygulama içinde gömülüdür. Ek diller (`deu`, `spa`, `fra`, `ara`, `rus`) yalnızca kullanıcı onayıyla indirilir. Tüm PDF filtreleriyle kelime konumlu aranabilir metin katmanı ekler, korur veya görünmez OCR katmanını siler (gömülü OFL `NotoSans` + `NotoSansArabic` fontlarıyla). Büyük PDF'lerde (30+ sayfa) metin katmanı analizi arka planda aşamalı çalışır.
+- **Katmanlı Çevrimdışı OCR (Tesseract):** `tur` ve `eng` hızlı dil paketleri (`tessdata_fast`) uygulama içinde gömülüdür. Ek diller (`deu`, `spa`, `fra`, `ara`, `rus`) yalnızca kullanıcı onayıyla bütünlük kontrolü yapılarak indirilir ve **Ayarlar → OCR Dil Paketleri** ekranından yönetilip silinebilir. Tüm PDF filtreleriyle kelime konumlu aranabilir metin katmanı ekler, korur veya görünmez OCR katmanını siler (gömülü OFL `NotoSans` + `NotoSansArabic` fontlarıyla). Büyük PDF'lerde (30+ sayfa) metin katmanı analizi arka planda aşamalı çalışır ve çok sayfalı OCR dışa aktarmada 2 aşamalı ön-yükleme boru hattı kullanılır.
 - **Seçili Sayfaları Doğrudan Dışa Aktarma & Sıralama:** Sayfalar ızgarasında `◀ / ▶` ile sıralama, oturumu bozmadan **Seçilileri Dışa Aktar** (PDF / G4 TIFF).
 - **Arka Plan Dayanıklılığı:** Activity yaşam döngüsünden bağımsız `ExportRunner` (`PendingOutcome` tamponlu), Android 14–16 uyumlu hafif Foreground `ExportService`, süreç ölümü kurtarma (`SessionPersistence`, parola diske yazılmaz), iptal desteği ve şifreli PDF parola kurtarma.
 - **Açık / Koyu / Sistem Teması:** Koyu tema varsayılan olmak üzere 3 tema seçeneği ve isteğe bağlı **Hata Denetim Merkezi**.
@@ -26,13 +26,14 @@
 ### Modüler "Lego" Özellikler (`Ayarlar → Modüller`)
 Tüm ek modüller ilk kurulumda **kapalıdır**; yalnızca açılan modüller arayüzde görünür ve dışa aktarmayı etkiler:
 - **Sayfa Boyutlandırma:** A5–A0, Letter, Legal veya özel cm olarak yeniden boyutlandırma.
-- **Çözünürlük (DPI):** Çıktı dosyaları için `150 / 200 / 300 DPI` seçimi.
+- **Çözünürlük (DPI) & Kalite:** Çıktı dosyaları için `150 / 200 / 300 DPI` ve renkli/gri sıkıştırma kalitesi (`%90 / %75 / %55`) seçimi.
 - **Çoklu Yerleşim (N-Up):** Tek PDF yaprağına `2` (yan yana) veya `4` (2×2 ızgara) sayfa yerleştirme.
 - **Filigran & Sayfa No:** Kullanıcının kendi belirlediği serbest çapraz filigran metni ve altbilgi sayfa numarası (`1 / N`).
 - **PDF Şifre & Gizlilik:** Çıktı PDF'ini 128-bit parola ile şifreleme ve PDF meta verilerini (yazar, tarih, oluşturucu) temizleme.
 - **Toplu Adlandırma:** Dosya/sayfa bazlı çıktılara özel önek ve tarih (`YYYY-AA-GG`) ekleme.
 - **Hızlı Profiller:** Üst barda tek tık hazır profil kısayolunu gösterme.
-- **Gelişmiş Tarama & Seçim:** Otomatik hizalama (`Auto-Deskew`), hızlı tek sayfa OCR metin görüntüleyici, boş sayfa algılama, aralık seçimi (`1-5, 8`), seçili sayfaları çoğaltma ve boş ayırıcı sayfa ekleme.
+- **Gelişmiş Tarama & Seçim:** Otomatik hizalama (`Auto-Deskew`), parlaklık/kontrast ince ayarı, hızlı tek sayfa OCR metin görüntüleyici, boş sayfa algılama, aralık seçimi (`1-5, 8`), seçili sayfaları çoğaltma ve boş ayırıcı sayfa ekleme.
+- **El Yazısı İmza:** Hazır damga olmadan kullanıcının kendi çizdiği şeffaf imzayı sayfaya yerleştirme.
 
 ---
 

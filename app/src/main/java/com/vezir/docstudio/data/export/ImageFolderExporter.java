@@ -43,7 +43,8 @@ public final class ImageFolderExporter {
                     ? work : BitmapFilterUtils.applyFilterCopy(work, mode);
             try (OutputStream os = ctx.getContentResolver().openOutputStream(fileUri)) {
                 if (os == null) throw new IOException("Cannot open image output");
-                out.compress(isPng ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, os);
+                int q = isPng ? 100 : Math.max(45, Math.min(95, opts.jpegQuality));
+                out.compress(isPng ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, q, os);
             } finally {
                 if (out != work) out.recycle();
             }

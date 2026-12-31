@@ -53,6 +53,7 @@ public final class ExportAccordionController {
 
     private static final int[] DPI_VALUES = new int[]{150, 200, 300};
     private static final String[] DPI_LABELS = new String[]{"150 DPI", "200 DPI", "300 DPI"};
+    private static final int[] QUALITY_VALUES = new int[]{90, 75, 55};
     private static final int[] NUP_VALUES = new int[]{1, 2, 4};
 
     private final Context ctx;
@@ -63,6 +64,9 @@ public final class ExportAccordionController {
 
     private final LinearLayout dpiRow;
     private final Spinner dpiSpinner;
+
+    private final LinearLayout qualityRow;
+    private final Spinner qualitySpinner;
 
     private final LinearLayout nupRow;
     private final Spinner nupSpinner;
@@ -122,6 +126,22 @@ public final class ExportAccordionController {
         dpiSpinner.setAdapter(new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_dropdown_item, DPI_LABELS));
         dpiRow.addView(dpiSpinner);
         body.addView(dpiRow);
+
+        // Cikti JPEG kalitesi / sikistirma (DPI_CONTROL aciksa, PDF/JPG icin)
+        qualityRow = new LinearLayout(ctx);
+        qualityRow.setOrientation(LinearLayout.HORIZONTAL);
+        qualityRow.setGravity(Gravity.CENTER_VERTICAL);
+        qualityRow.setPadding(ThemeHelper.dp(ctx, 4), ThemeHelper.dp(ctx, 4), 0, 0);
+        qualityRow.addView(UiKit.makeText(ctx, ctx.getString(R.string.export_quality_label) + ": ", 13f, true));
+        qualitySpinner = new Spinner(ctx);
+        String[] qualityLabels = new String[]{
+                ctx.getString(R.string.quality_high),
+                ctx.getString(R.string.quality_balanced),
+                ctx.getString(R.string.quality_small)
+        };
+        qualitySpinner.setAdapter(new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_dropdown_item, qualityLabels));
+        qualityRow.addView(qualitySpinner);
+        body.addView(qualityRow);
 
         // N-Up sayfa yerlesimi secici (NUP_LAYOUT modulu aciksa ve PDF ise gorunur)
         nupRow = new LinearLayout(ctx);
@@ -219,6 +239,7 @@ public final class ExportAccordionController {
         }
         int savedDpi = AppPrefs.getExportDpi(ctx);
         dpiSpinner.setSelection(dpiToIndex(savedDpi));
+        qualitySpinner.setSelection(qualityToIndex(AppPrefs.getJpegQuality(ctx)));
         nupSpinner.setSelection(nupToIndex(AppPrefs.getNupMode(ctx)));
         pageNumbersCheck.setChecked(AppPrefs.getAddPageNumbers(ctx));
         datePrefixCheck.setChecked(AppPrefs.getAddDatePrefix(ctx));
@@ -240,6 +261,18 @@ public final class ExportAccordionController {
                 if (!restoringPrefs && position >= 0 && position < DPI_VALUES.length) {
                     AppPrefs.setExportDpi(ctx, DPI_VALUES[position]);
                     updateSummary();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        qualitySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!restoringPrefs && position >= 0 && position < QUALITY_VALUES.length) {
+                    AppPrefs.setJpegQuality(ctx, QUALITY_VALUES[position]);
                 }
             }
 
@@ -330,9 +363,11 @@ public final class ExportAccordionController {
         boolean modNup = AppPrefs.isModuleEnabled(ctx, StudioModule.NUP_LAYOUT);
         int nupIdx = nupSpinner.getSelectedItemPosition();
         int nupMode = (isPdf && nupIdx >= 0 && nupIdx < NUP_VALUES.length) ? NUP_VALUES[nupIdx] : 1;
+        int qIdx = qualitySpinner.getSelectedItemPosition();
+        int jpegQuality = (qIdx >= 0 && qIdx < QUALITY_VALUES.length) ? QUALITY_VALUES[qIdx] : 90;
         ExportOptions raw = new ExportOptions(overrideFilter, overrideSize, overrideOcr, skipDigital,
                 ocrLang, outPassword, cancelToken, targetDpi, wm, pageNums, prefix, datePrefix,
-                stripMeta, modPageResize, nupMode);
+                stripMeta, modPageResize, nupMode, jpegQuality);
         return ExportOptions.applyModuleMask(
                 raw,
                 modPageResize,
@@ -383,6 +418,7 @@ public final class ExportAccordionController {
         boolean modNaming = AppPrefs.isModuleEnabled(ctx, StudioModule.BATCH_NAMING);
 
         dpiRow.setVisibility(modDpi && !isTxtFmt ? View.VISIBLE : View.GONE);
+        qualityRow.setVisibility(modDpi && !isTxtFmt && fmt != FMT_TIFF && fmt != FMT_PNG ? View.VISIBLE : View.GONE);
         nupRow.setVisibility(modNup && isPdfFmt ? View.VISIBLE : View.GONE);
         pdfOverlayPanel.setVisibility(modWm && isPdfFmt ? View.VISIBLE : View.GONE);
         batchNamingPanel.setVisibility(modNaming && isBatchScope ? View.VISIBLE : View.GONE);
@@ -430,6 +466,13 @@ public final class ExportAccordionController {
             if (NUP_VALUES[i] == nup) return i;
         }
         return 0; // 1 sayfa / yaprak
+    }
+
+    private static int qualityToIndex(int q) {
+        for (int i = 0; i < QUALITY_VALUES.length; i++) {
+            if (QUALITY_VALUES[i] == q) return i;
+        }
+        return 0; // 90 (yuksek)
     }
 
     private void addRadio(RadioGroup group, int id, String label, boolean checked) {

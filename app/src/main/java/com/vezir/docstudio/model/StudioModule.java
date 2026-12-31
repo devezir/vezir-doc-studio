@@ -12,7 +12,8 @@ public enum StudioModule {
     BATCH_NAMING("mod_batch_naming", false),
     QUICK_PRESETS("mod_quick_presets", false),
     ADVANCED_TOOLS("mod_advanced_tools", false),
-    NUP_LAYOUT("mod_nup_layout", false);
+    NUP_LAYOUT("mod_nup_layout", false),
+    SIGNATURE_DRAW("mod_signature_draw", false);
 
     public final String prefKey;
     public final boolean defaultEnabled;
