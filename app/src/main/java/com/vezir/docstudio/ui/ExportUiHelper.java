@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.StatFs;
 import android.text.InputType;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -16,6 +17,7 @@ import com.vezir.docstudio.data.AppPrefs;
 import com.vezir.docstudio.data.StudioSession;
 import com.vezir.docstudio.data.ThemeHelper;
 import com.vezir.docstudio.data.export.ExportRunner;
+import com.vezir.docstudio.engine.StorageEstimate;
 import com.vezir.docstudio.model.ExportFormat;
 import com.vezir.docstudio.model.SourceFile;
 
@@ -51,6 +53,28 @@ public final class ExportUiHelper {
             activity.requestPermissions(
                     new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
         }
+    }
+
+    public static void checkStorageBeforeExport(Activity activity, int pageCount, ExportFormat format,
+                                                int dpi, int jpegQuality, final Runnable onProceed) {
+        long available = -1L;
+        try {
+            StatFs sf = new StatFs(activity.getCacheDir().getAbsolutePath());
+            available = sf.getAvailableBytes();
+        } catch (Exception ignored) {
+        }
+        long required = StorageEstimate.estimateRequiredBytes(pageCount, format, dpi, jpegQuality);
+        if (StorageEstimate.hasEnoughSpace(available, required)) {
+            onProceed.run();
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.storage_low_title)
+                .setMessage(activity.getString(R.string.storage_low_msg,
+                        UiKit.formatSize(available), UiKit.formatSize(required)))
+                .setPositiveButton(R.string.btn_continue_anyway, (d, w) -> onProceed.run())
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
     }
 
     public static void showExportDoneDialog(final Activity activity,

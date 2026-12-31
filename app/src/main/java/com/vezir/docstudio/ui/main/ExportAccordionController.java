@@ -312,13 +312,42 @@ public final class ExportAccordionController {
     }
 
     public void applyPreset(int scopeId, int fmtId, int dpi) {
+        applyPreset(scopeId, fmtId, dpi, 90, 1);
+    }
+
+    public void applyPreset(int scopeId, int fmtId, int dpi, int jpegQuality, int nupMode) {
         scopeRadioGroup.check(scopeId);
         rebuildFormatOptions(scopeId);
         if (formatRadioGroup.findViewById(fmtId) != null) {
             formatRadioGroup.check(fmtId);
         }
         dpiSpinner.setSelection(dpiToIndex(dpi));
+        qualitySpinner.setSelection(qualityToIndex(jpegQuality));
+        nupSpinner.setSelection(nupToIndex(nupMode));
         updateSummary();
+    }
+
+    public int getSelectedScopeId() {
+        return scopeRadioGroup.getCheckedRadioButtonId();
+    }
+
+    public int getSelectedFormatId() {
+        return formatRadioGroup.getCheckedRadioButtonId();
+    }
+
+    public int getSelectedDpi() {
+        int idx = dpiSpinner.getSelectedItemPosition();
+        return (idx >= 0 && idx < DPI_VALUES.length) ? DPI_VALUES[idx] : 300;
+    }
+
+    public int getSelectedQuality() {
+        int idx = qualitySpinner.getSelectedItemPosition();
+        return (idx >= 0 && idx < QUALITY_VALUES.length) ? QUALITY_VALUES[idx] : 90;
+    }
+
+    public int getSelectedNup() {
+        int idx = nupSpinner.getSelectedItemPosition();
+        return (idx >= 0 && idx < NUP_VALUES.length) ? NUP_VALUES[idx] : 1;
     }
 
     public ExportFormat getSelectedExportFormat() {

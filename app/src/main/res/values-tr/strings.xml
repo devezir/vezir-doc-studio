@@ -235,4 +235,15 @@
     <string name="editor_unsaved_title">Kaydedilmemiş değişiklikler</string>
     <string name="editor_unsaved_msg">Bu sayfadan ayrılmadan önce değişiklikleri kaydetmek ister misiniz?</string>
     <string name="btn_discard">Kaydetmeden çık</string>
+    <string name="preset_save_current">Mevcut ayarları profil kaydet…</string>
+    <string name="preset_save_hint">Profil adı</string>
+    <string name="preset_saved_status">Profil kaydedildi: %1$s</string>
+    <string name="preset_manage_saved">Kayıtlı profili sil…</string>
+    <string name="preset_deleted_status">Profil silindi: %1$s</string>
+    <string name="camera_batch_title">Fotoğraf eklendi</string>
+    <string name="camera_batch_msg">Toplam sayfa: %1$d. Bir fotoğraf daha çekilsin mi?</string>
+    <string name="btn_camera_next">Sonraki Fotoğraf</string>
+    <string name="storage_low_title">Yetersiz depolama alanı</string>
+    <string name="storage_low_msg">Boş alan: %1$s • Tahmini gerekli: %2$s. Yine de devam edilsin mi?</string>
+    <string name="btn_continue_anyway">Devam Et</string>
 </resources>

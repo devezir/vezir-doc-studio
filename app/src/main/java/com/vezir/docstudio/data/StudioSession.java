@@ -169,6 +169,16 @@ public final class StudioSession {
         Collections.swap(pages, index, target);
     }
 
+    public synchronized void movePageTo(int fromIndex, int toIndex) {
+        if (fromIndex == toIndex
+                || fromIndex < 0 || fromIndex >= pages.size()
+                || toIndex < 0 || toIndex >= pages.size()) {
+            return;
+        }
+        PageItem item = pages.remove(fromIndex);
+        pages.add(toIndex, item);
+    }
+
     public synchronized int duplicateSelectedPages(Context ctx) {
         if (pages.isEmpty()) return 0;
         List<PageItem> result = new ArrayList<>(pages.size() * 2);

@@ -2,14 +2,17 @@ package com.vezir.docstudio.ui;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.util.LruCache;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -386,8 +389,11 @@ public class PagesActivity extends Activity {
                     AppPrefs.isModuleEnabled(this, StudioModule.PDF_PRIVACY),
                     AppPrefs.isModuleEnabled(this, StudioModule.BATCH_NAMING),
                     AppPrefs.isModuleEnabled(this, StudioModule.NUP_LAYOUT));
-            ExportUiHelper.requestNotificationsIfNeeded(this);
-            ExportRunner.get().startExport(this, selected, fmt, opts, data.getData(), false);
+            ExportUiHelper.checkStorageBeforeExport(
+                    this, selected.size(), fmt, opts.targetDpi, opts.jpegQuality, () -> {
+                        ExportUiHelper.requestNotificationsIfNeeded(this);
+                        ExportRunner.get().startExport(this, selected, fmt, opts, data.getData(), false);
+                    });
         }
     }
 
@@ -599,6 +605,51 @@ public class PagesActivity extends Activity {
                 Intent i = new Intent(PagesActivity.this, EditorActivity.class);
                 i.putExtra(EditorActivity.EXTRA_PAGE_INDEX, position);
                 startActivity(i);
+            });
+
+            View.OnLongClickListener dragStart = v -> {
+                ClipData cd = ClipData.newPlainText("page_pos", String.valueOf(position));
+                View.DragShadowBuilder shadow = new View.DragShadowBuilder(card);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    v.startDragAndDrop(cd, shadow, null, 0);
+                } else {
+                    //noinspection deprecation
+                    v.startDrag(cd, shadow, null, 0);
+                }
+                return true;
+            };
+            card.setOnLongClickListener(dragStart);
+            iv.setOnLongClickListener(dragStart);
+
+            card.setOnDragListener((v, event) -> {
+                int action = event.getAction();
+                if (action == DragEvent.ACTION_DRAG_STARTED) {
+                    return event.getClipDescription() != null
+                            && event.getClipDescription().hasMimeType("text/plain");
+                }
+                if (action == DragEvent.ACTION_DRAG_ENTERED) {
+                    card.setAlpha(0.55f);
+                    return true;
+                }
+                if (action == DragEvent.ACTION_DRAG_EXITED || action == DragEvent.ACTION_DRAG_ENDED) {
+                    card.setAlpha(1.0f);
+                    return true;
+                }
+                if (action == DragEvent.ACTION_DROP) {
+                    card.setAlpha(1.0f);
+                    try {
+                        CharSequence txt = event.getClipData().getItemAt(0).getText();
+                        int from = Integer.parseInt(String.valueOf(txt));
+                        if (from != position) {
+                            StudioSession.get().movePageTo(from, position);
+                            SessionPersistence.save(PagesActivity.this);
+                            refresh();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    return true;
+                }
+                return false;
             });
 
             holder.movePrevBtn.setEnabled(position > 0);

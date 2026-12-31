@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -32,13 +33,16 @@ import com.vezir.docstudio.data.export.ExportRunner;
 import com.vezir.docstudio.engine.OcrPolicy;
 import com.vezir.docstudio.engine.PdfRenderEngine;
 import com.vezir.docstudio.engine.TessdataManager;
+import com.vezir.docstudio.engine.UserPresetCodec;
 import com.vezir.docstudio.model.ExportFormat;
 import com.vezir.docstudio.model.OcrAction;
 import com.vezir.docstudio.model.PageItem;
+import com.vezir.docstudio.model.PageSizeSpec;
 import com.vezir.docstudio.model.PaperSize;
 import com.vezir.docstudio.model.SourceFile;
 import com.vezir.docstudio.model.StudioModule;
 import com.vezir.docstudio.model.TextLayerKind;
+import com.vezir.docstudio.model.UserPreset;
 import com.vezir.docstudio.ui.main.ExportAccordionController;
 import com.vezir.docstudio.ui.main.FileListRenderer;
 import com.vezir.docstudio.ui.main.FilterAccordionController;
@@ -481,11 +485,22 @@ public class MainActivity extends Activity {
 
     private void showPresetsDialog() {
         if (ExportRunner.get().isExporting()) return;
-        final String[] items = new String[]{
-                getString(R.string.preset_official_fax),
-                getString(R.string.preset_vector_merge),
-                getString(R.string.preset_batch_tiff)
-        };
+        final List<UserPreset> saved = UserPresetCodec.decode(AppPrefs.getUserPresetsRaw(this));
+        List<String> labels = new ArrayList<>();
+        labels.add(getString(R.string.preset_official_fax));
+        labels.add(getString(R.string.preset_vector_merge));
+        labels.add(getString(R.string.preset_batch_tiff));
+        for (UserPreset up : saved) {
+            labels.add("★ " + up.name);
+        }
+        final int saveIdx = labels.size();
+        labels.add(getString(R.string.preset_save_current));
+        final int manageIdx = saved.isEmpty() ? -1 : labels.size();
+        if (!saved.isEmpty()) {
+            labels.add(getString(R.string.preset_manage_saved));
+        }
+        final String[] items = labels.toArray(new String[0]);
+
         new AlertDialog.Builder(this)
                 .setTitle(R.string.preset_title)
                 .setItems(items, (d, which) -> {
@@ -497,6 +512,8 @@ public class MainActivity extends Activity {
                         exportController.applyPreset(
                                 ExportAccordionController.SCOPE_SINGLE,
                                 ExportAccordionController.FMT_PDF, 300);
+                        applyModuleVisibility();
+                        setStatus(items[which]);
                     } else if (which == 1) {
                         sizeController.setKeepOriginal();
                         filterController.checkMode(FilterAccordionController.MODE_ID_ORIGINAL);
@@ -504,7 +521,9 @@ public class MainActivity extends Activity {
                         exportController.applyPreset(
                                 ExportAccordionController.SCOPE_SINGLE,
                                 ExportAccordionController.FMT_PDF, 300);
-                    } else {
+                        applyModuleVisibility();
+                        setStatus(items[which]);
+                    } else if (which == 2) {
                         AppPrefs.setModuleEnabled(this, StudioModule.PAGE_RESIZE, true);
                         sizeController.applyPreset(PaperSize.A4);
                         filterController.checkMode(FilterAccordionController.MODE_ID_FAX);
@@ -512,11 +531,96 @@ public class MainActivity extends Activity {
                         exportController.applyPreset(
                                 ExportAccordionController.SCOPE_PER_FILE,
                                 ExportAccordionController.FMT_TIFF, 300);
+                        applyModuleVisibility();
+                        setStatus(items[which]);
+                    } else if (which == saveIdx) {
+                        showSavePresetDialog(saved);
+                    } else if (which == manageIdx) {
+                        showManagePresetsDialog(saved);
+                    } else {
+                        UserPreset up = saved.get(which - 3);
+                        applyUserPreset(up);
                     }
-                    applyModuleVisibility();
-                    setStatus(items[which]);
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
+                .show();
+    }
+
+    private void applyUserPreset(UserPreset up) {
+        if (up.paperPresetName != null) {
+            try {
+                PaperSize ps = PaperSize.valueOf(up.paperPresetName);
+                AppPrefs.setModuleEnabled(this, StudioModule.PAGE_RESIZE, true);
+                sizeController.applyPreset(ps);
+            } catch (IllegalArgumentException ignored) {
+                sizeController.setKeepOriginal();
+            }
+        } else {
+            sizeController.setKeepOriginal();
+        }
+        if (up.dpi != 300 || up.jpegQuality != 90) {
+            AppPrefs.setModuleEnabled(this, StudioModule.DPI_CONTROL, true);
+        }
+        if (up.nupMode == 2 || up.nupMode == 4) {
+            AppPrefs.setModuleEnabled(this, StudioModule.NUP_LAYOUT, true);
+        }
+        filterController.checkMode(up.filterId);
+        ocrController.checkOcrAction(up.ocrId);
+        exportController.applyPreset(up.scopeId, up.formatId, up.dpi, up.jpegQuality, up.nupMode);
+        applyModuleVisibility();
+        setStatus(up.name);
+    }
+
+    private void showSavePresetDialog(final List<UserPreset> existing) {
+        final EditText input = new EditText(this);
+        input.setHint(R.string.preset_save_hint);
+        input.setSingleLine(true);
+        int pad = ThemeHelper.dp(this, 16);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.preset_save_current)
+                .setView(box)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .setPositiveButton(R.string.btn_save, (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    PageSizeSpec spec = sizeController.getSelectedOverrideSize();
+                    String paperName = (spec != null && spec.preset != PaperSize.CUSTOM)
+                            ? spec.preset.name() : null;
+                    UserPreset up = new UserPreset(
+                            name,
+                            paperName,
+                            filterController.getCheckedModeId(),
+                            ocrController.getCheckedOcrId(),
+                            exportController.getSelectedScopeId(),
+                            exportController.getSelectedFormatId(),
+                            exportController.getSelectedDpi(),
+                            exportController.getSelectedQuality(),
+                            exportController.getSelectedNup());
+                    existing.add(up);
+                    AppPrefs.setUserPresetsRaw(this, UserPresetCodec.encode(existing));
+                    setStatus(getString(R.string.preset_saved_status, name));
+                })
+                .show();
+    }
+
+    private void showManagePresetsDialog(final List<UserPreset> saved) {
+        String[] names = new String[saved.size()];
+        for (int i = 0; i < saved.size(); i++) {
+            names[i] = "✕ " + saved.get(i).name;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.preset_manage_saved)
+                .setItems(names, (d, which) -> {
+                    String removed = saved.remove(which).name;
+                    AppPrefs.setUserPresetsRaw(this, UserPresetCodec.encode(saved));
+                    setStatus(getString(R.string.preset_deleted_status, removed));
+                })
+                .setNegativeButton(R.string.btn_close, null)
                 .show();
     }
 
@@ -648,6 +752,12 @@ public class MainActivity extends Activity {
             ImportService.probeImageSourceSize(this, sf, uri);
             StudioSession.get().ensurePagesBuilt();
             refreshAllSummaries();
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.camera_batch_title)
+                    .setMessage(getString(R.string.camera_batch_msg, countEffectivePages()))
+                    .setPositiveButton(R.string.btn_camera_next, (d, w) -> openCamera())
+                    .setNegativeButton(R.string.btn_done, null)
+                    .show();
         } else if (requestCode == REQ_SAVE_PDF && data != null && data.getData() != null) {
             runExport(ExportFormat.PDF_SINGLE, data.getData(), false);
         } else if (requestCode == REQ_SAVE_TIFF && data != null && data.getData() != null) {
@@ -793,10 +903,13 @@ public class MainActivity extends Activity {
             }
         }
 
-        ExportUiHelper.requestNotificationsIfNeeded(this);
-        if (exportProgressBar != null) exportProgressBar.setProgress(0);
-        if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
-        ExportRunner.get().startExport(this, pages, format, opts, targetUri, isFolder);
+        ExportUiHelper.checkStorageBeforeExport(
+                this, pages.size(), format, opts.targetDpi, opts.jpegQuality, () -> {
+                    ExportUiHelper.requestNotificationsIfNeeded(this);
+                    if (exportProgressBar != null) exportProgressBar.setProgress(0);
+                    if (exportProgressRow != null) exportProgressRow.setVisibility(View.VISIBLE);
+                    ExportRunner.get().startExport(this, pages, format, opts, targetUri, isFolder);
+                });
     }
 
     private void renderFileList() {

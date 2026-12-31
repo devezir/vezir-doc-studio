@@ -72,6 +72,10 @@ public final class FilterAccordionController {
         }
     }
 
+    public int getCheckedModeId() {
+        return modeRadioGroup.getCheckedRadioButtonId();
+    }
+
     public FilterMode getSelectedOverrideMode() {
         int id = modeRadioGroup.getCheckedRadioButtonId();
         if (id == MODE_ID_ORIGINAL) return FilterMode.ORIGINAL;

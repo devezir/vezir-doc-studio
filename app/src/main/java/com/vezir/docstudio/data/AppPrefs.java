@@ -26,6 +26,7 @@ public final class AppPrefs {
     private static final String KEY_NUP_MODE = "export_nup_mode";
     private static final String KEY_NOTIF_PERM_ASKED = "notif_perm_asked";
     private static final String KEY_JPEG_QUALITY = "export_jpeg_quality";
+    private static final String KEY_USER_PRESETS = "user_presets_v1";
 
     private AppPrefs() {
     }
@@ -134,6 +135,14 @@ public final class AppPrefs {
     public static void setJpegQuality(Context ctx, int quality) {
         int safe = (quality <= 55) ? 55 : (quality <= 75 ? 75 : 90);
         prefs(ctx).edit().putInt(KEY_JPEG_QUALITY, safe).apply();
+    }
+
+    public static String getUserPresetsRaw(Context ctx) {
+        return prefs(ctx).getString(KEY_USER_PRESETS, "");
+    }
+
+    public static void setUserPresetsRaw(Context ctx, String raw) {
+        prefs(ctx).edit().putString(KEY_USER_PRESETS, raw != null ? raw : "").apply();
     }
 
     public static boolean isModuleEnabled(Context ctx, StudioModule module) {

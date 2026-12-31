@@ -130,6 +130,10 @@ public final class OcrAccordionController {
         }
     }
 
+    public int getCheckedOcrId() {
+        return ocrRadioGroup.getCheckedRadioButtonId();
+    }
+
     public OcrAction getSelectedOverrideOcr() {
         int id = ocrRadioGroup.getCheckedRadioButtonId();
         if (id == OCR_ID_RE_ALL) return OcrAction.RE_OCR;

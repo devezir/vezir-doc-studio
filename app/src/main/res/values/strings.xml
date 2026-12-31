@@ -235,4 +235,15 @@
     <string name="editor_unsaved_title">Unsaved changes</string>
     <string name="editor_unsaved_msg">Do you want to save your changes before leaving this page?</string>
     <string name="btn_discard">Discard</string>
+    <string name="preset_save_current">Save current settings as preset…</string>
+    <string name="preset_save_hint">Preset name</string>
+    <string name="preset_saved_status">Preset saved: %1$s</string>
+    <string name="preset_manage_saved">Delete saved preset…</string>
+    <string name="preset_deleted_status">Preset deleted: %1$s</string>
+    <string name="camera_batch_title">Photo added</string>
+    <string name="camera_batch_msg">Total pages: %1$d. Take another photo?</string>
+    <string name="btn_camera_next">Next Photo</string>
+    <string name="storage_low_title">Low storage space</string>
+    <string name="storage_low_msg">Available: %1$s • Estimated needed: %2$s. Continue anyway?</string>
+    <string name="btn_continue_anyway">Continue</string>
 </resources>

@@ -25,6 +25,8 @@ if (ksPropsFile.exists()) {
 android {
     namespace 'com.vezir.docstudio'
     compileSdk 36
+    useLibrary 'android.test.runner'
+    useLibrary 'android.test.base'
 
     defaultConfig {
         applicationId "com.vezir.docstudio"
